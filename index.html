@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>AITUSA Memories</title>
+    <meta name="description" content="Фотографии с мероприятий студенческого правительства" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23131722'/><path d='M4 4h10v8H4zM20 7h8v10h-8zM6 18h9v10H6zM19 22h7v5h-7z' fill='%2387b7ff'/></svg>" />
+  </head>
+  <body>
+    <main id="home">
+      <h1 class="sr">AITUSA Memories</h1>
+      <canvas id="tunnel" aria-hidden="true"></canvas>
+      <div class="bar">
+        <div class="bar-now" id="now"></div>
+        <nav class="ticks" id="ticks" aria-label="События по времени"></nav>
+        <div class="bar-actions">
+          <a class="btn" id="open" href="#/events">Все события</a>
+          <a class="btn" id="all" href="#/events" hidden>Все события</a>
+        </div>
+      </div>
+    </main>
+    <section id="index" class="sheet" hidden tabindex="-1" aria-label="Все события"></section>
+    <section id="event" class="sheet" hidden tabindex="-1"></section>
+    <dialog id="box" aria-label="Просмотр фотографии"></dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
