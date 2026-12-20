@@ -1,6 +1,6 @@
 export interface Photo { s: string; l: string; w: number; h: number }
 export interface Event { id: string; title: string; date: string; hue: number; photos: Photo[] }
-export interface Manifest { demo: boolean; events: Event[] }
+export interface Manifest { events: Event[] }
 
 export const media = (file: string) => `${import.meta.env.BASE_URL}media/${file}`;
 

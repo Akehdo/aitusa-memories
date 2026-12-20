@@ -14,7 +14,7 @@ async function boot() {
     m = await loadManifest();
     if (!m.events.length) throw new Error('empty');
   } catch {
-    home.append(el('p', { className: 'empty', textContent: 'Фотографий пока нет. Запустите импорт: npm run photos -- "папка экспорта Telegram"' }));
+    home.append(el('p', { className: 'empty', textContent: 'Фотографий пока нет. Положите папку с ними в images/ и запустите npm run photos' }));
     return;
   }
 
@@ -55,7 +55,7 @@ async function boot() {
         el('p', { className: 'now-title' }, ...words(e ? e.title : 'Листайте, чтобы лететь')),
         el('p', { className: 'now-meta', textContent: e
           ? `${longDate(e.date)}, ${e.photos.length} фото`
-          : `${eventsCount(m.events.length)}, ${total} фото${m.demo ? '. Пока это демо-снимки' : ''}` }));
+          : `${eventsCount(m.events.length)}, ${total} фото` }));
       open.textContent = e ? 'Открыть событие' : 'Все события';
       open.href = e ? `#/e/${e.id}` : '#/events';
       all.hidden = !e;

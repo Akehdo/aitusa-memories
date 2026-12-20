@@ -6,3 +6,5 @@ dist
 ChatExport*/
 telegram-export/
 result.json
+# исходники фото остаются на компьютере: в них есть EXIF, на сайт идут сжатые копии
+/images/

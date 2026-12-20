@@ -1,0 +1,129 @@
+// npm run photos                                   события из папок images/
+// npm run photos -- "C:\\путь\\к\\ChatExport" [--gap 10]   то же и экспорт Telegram
+import { readFile, readdir, writeFile, stat, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { ROOT, buildMedia, readManifest } from './media.mjs';
+
+const args = process.argv.slice(2);
+let gapHours = 10;
+const gi = args.indexOf('--gap');
+if (gi >= 0) gapHours = Number(args.splice(gi, 2)[1]);
+if (!(gapHours > 0)) fail('После --gap укажите число часов');
+const dir = args[0];
+
+function fail(text) {
+  console.error(text);
+  process.exit(1);
+}
+
+// content/events.json правится руками; импорт только добавляет новые события
+const editsPath = path.join(ROOT, 'content', 'events.json');
+const edits = JSON.parse(await readFile(editsPath, 'utf8').catch((e) => {
+  if (e.code === 'ENOENT') return '{}';
+  throw e;
+}));
+
+function makeEvent({ id, date, title, source, files }) {
+  const e = (edits[id] ??= { title, hidden: false, exclude: [] });
+  return { id, date, source, title: e.title, hidden: e.hidden, files: files.filter((f) => !e.exclude?.includes(f.name)) };
+}
+
+const plain = (t) => (Array.isArray(t) ? t.map((x) => (typeof x === 'string' ? x : x.text)).join('') : t || '');
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+
+// ---------- папки images/<название>_ММ_ДД_ГГГГ ----------
+
+async function fromFolders() {
+  const root = path.join(ROOT, 'images');
+  const dirs = (await readdir(root, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
+  const events = [];
+  for (const { name } of dirs) {
+    const m = name.match(/^(.+?)_(\d{2})_(\d{2})_(\d{4})$/);
+    const date = m && `${m[4]}-${m[2]}-${m[3]}`;
+    if (!m || Number.isNaN(Date.parse(date))) {
+      console.warn(`  пропускаю images/${name}: нужно имя вида nazvanie_ММ_ДД_ГГГГ`);
+      continue;
+    }
+    const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+    const id = `${date}-${slug(m[1])}`;
+    const files = (await readdir(path.join(root, name)))
+      .filter((f) => /\.(jpe?g|png|webp|avif|tiff?)$/i.test(f))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+      .map((f) => ({ name: `${id}-${slug(path.parse(f).name)}`, src: path.join(root, name, f) }));
+    events.push(makeEvent({ id, date, source: 'folder', title: capital(m[1].replace(/[-_]+/g, ' ')), files }));
+  }
+  return events;
+}
+
+// ---------- экспорт Telegram Desktop (JSON) ----------
+
+const dateTitle = (d) =>
+  new Date(`${d}T12:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(' г.', '');
+
+function guessTitle(group) {
+  for (const { text } of group) {
+    const line = text.split('\n').map((l) => l.replace(/https?:\S+|[@#]/g, '').replace(/_/g, ' ').trim()).find(Boolean);
+    if (!line) continue;
+    const short = line.length > 48 ? `${line.slice(0, 47).replace(/\s+\S*$/, '')}…` : line;
+    return short[0].toUpperCase() + short.slice(1);
+  }
+  return dateTitle(group[0].date);
+}
+
+async function fromTelegram() {
+  let chat;
+  try {
+    chat = JSON.parse(await readFile(path.join(dir, 'result.json'), 'utf8'));
+  } catch (e) {
+    fail(`Не удалось прочитать result.json в «${dir}». В Telegram Desktop выберите формат экспорта JSON.\n${e.message}`);
+  }
+  const shots = [];
+  for (const m of chat.messages ?? []) {
+    const rel = m.photo ?? (m.mime_type?.startsWith('image/') && m.media_type !== 'sticker' ? m.file : null);
+    if (!rel) continue;
+    const src = path.join(dir, rel);
+    if (!(await stat(src).then((s) => s.isFile(), () => false))) continue; // «File not included»
+    shots.push({
+      src,
+      time: Number(m.date_unixtime) * 1000,
+      date: m.date.slice(0, 10),
+      text: plain(m.text).trim(),
+      name: `${m.date.slice(0, 10)}-${createHash('sha1').update(`${m.id}`).digest('hex').slice(0, 8)}`,
+    });
+  }
+  if (!shots.length) {
+    fail('В экспорте нет фотографий. Проверьте, что при экспорте отмечены «Фотографии».');
+  }
+  shots.sort((a, b) => a.time - b.time);
+
+  // Новое событие начинается, если в группе несколько часов не было фотографий
+  const groups = [];
+  for (const s of shots) {
+    const g = groups.at(-1);
+    if (g && s.time - g.at(-1).time < gapHours * 3600e3) g.push(s);
+    else groups.push([s]);
+  }
+
+  const used = {};
+  return groups.map((g) => {
+    const date = g[0].date;
+    const n = (used[date] = (used[date] ?? 0) + 1);
+    return makeEvent({ id: n > 1 ? `${date}-${n}` : date, date, source: 'telegram', title: guessTitle(g), files: g });
+  });
+}
+
+// ---------- сборка ----------
+
+// без экспорта события из Telegram остаются такими, какими их сделал прошлый импорт
+const telegram = dir
+  ? await fromTelegram()
+  : (await readManifest()).events.filter((e) => e.source === 'telegram')
+      .map((e) => ({ ...e, title: edits[e.id]?.title ?? e.title, hidden: edits[e.id]?.hidden }));
+const events = [...(await fromFolders()), ...telegram].filter((e) => !e.hidden);
+if (!events.length) fail('Фотографий не нашлось: положите папку в images/ или укажите экспорт Telegram.');
+
+const done = await buildMedia(events);
+await mkdir(path.dirname(editsPath), { recursive: true });
+await writeFile(editsPath, JSON.stringify(edits, null, 2) + '\n');
+console.log(`Готово, событий на сайте: ${done.length}. Названия правятся в content/events.json, после правки запустите импорт снова.`);

@@ -1,5 +1,5 @@
 // Общая часть: превращает список событий с файлами в webp + manifest.json
-import { mkdir, readdir, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -46,16 +46,28 @@ function pickHue(bins, prev) {
   return Math.round(fit ? fit[1] : (prev + 70) % 360);
 }
 
+export const readManifest = () =>
+  readFile(path.join(OUT, 'manifest.json'), 'utf8').then(JSON.parse, () => ({ events: [] }));
+
 /**
- * @param {{id:string,title:string,date:string,files:{name:string,src:string}[]}[]} events от новых к старым
+ * @param {{id:string,title:string,date:string,source:string,files?:{name:string,src:string}[],photos?:object[],hue?:number}[]} events
+ * У событий с photos снимки уже обработаны прошлым импортом, они переносятся как есть.
  */
-export async function buildMedia(events, { demo = false } = {}) {
+export async function buildMedia(events) {
+  events = [...events].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
   await mkdir(OUT, { recursive: true });
   const keep = new Set(['manifest.json']);
   const result = [];
   let prevHue = null;
 
   for (const ev of events) {
+    if (ev.photos) {
+      for (const p of ev.photos) keep.add(p.s).add(p.l);
+      prevHue = ev.hue;
+      result.push(ev);
+      console.log(`  ${ev.date}  ${ev.title}: ${ev.photos.length} фото (без изменений)`);
+      continue;
+    }
     const bins = new Array(BINS).fill(0);
     const photos = [];
     for (const { name, src } of ev.files) {
@@ -79,12 +91,12 @@ export async function buildMedia(events, { demo = false } = {}) {
     }
     if (!photos.length) continue;
     prevHue = pickHue(bins, prevHue);
-    result.push({ id: ev.id, title: ev.title, date: ev.date, hue: prevHue, photos });
+    result.push({ id: ev.id, title: ev.title, date: ev.date, source: ev.source, hue: prevHue, photos });
     console.log(`  ${ev.date}  ${ev.title}: ${photos.length} фото`);
   }
 
-  // убираем то, чего больше нет в манифесте (демо, скрытые фото)
+  // убираем то, чего больше нет в манифесте (скрытые и удалённые фото)
   for (const f of await readdir(OUT)) if (!keep.has(f)) await rm(path.join(OUT, f));
-  await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify({ demo, events: result }));
+  await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify({ events: result }));
   return result;
 }

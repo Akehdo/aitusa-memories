@@ -7,8 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "photos": "node scripts/import-telegram.mjs",
-    "demo": "node scripts/make-demo.mjs"
+    "photos": "node scripts/photos.mjs"
   },
   "dependencies": {
     "@fontsource-variable/sofia-sans": "^5.3.1",
