@@ -37,7 +37,7 @@ export class Pages {
         e.target.classList.add('in');
         this.watcher.unobserve(e.target);
       }
-    }, { rootMargin: '0px 0px -4% 0px' });
+    }, { rootMargin: '0px' });
     this.buildIndex();
     this.bindBox();
   }
@@ -167,7 +167,9 @@ export class Pages {
       stage.setPointerCapture(e.pointerId);
     });
     stage.addEventListener('pointermove', (e) => {
-      if (from) this.img.style.translate = `${e.clientX - from.x}px 0`;
+      if (!from) return;
+      const dx = e.clientX - from.x, dy = e.clientY - from.y;
+      this.img.style.translate = Math.abs(dx) > Math.abs(dy) ? `${dx}px 0` : `0 ${Math.max(0, dy)}px`;
     });
     stage.addEventListener('pointercancel', () => { from = null; this.img.style.translate = ''; });
     stage.addEventListener('pointerup', (e) => {
@@ -175,7 +177,8 @@ export class Pages {
       const dx = e.clientX - from.x, dy = e.clientY - from.y;
       from = null;
       this.img.style.translate = '';
-      if (Math.abs(dx) > 60) this.move(dx < 0 ? 1 : -1);
+      if (dy > 90 && dy > Math.abs(dx)) this.leave();
+      else if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) this.move(dx < 0 ? 1 : -1);
       else if (Math.hypot(dx, dy) < 6) {
         const r = this.img.getBoundingClientRect();
         if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) this.leave();

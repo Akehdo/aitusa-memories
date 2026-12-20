@@ -34,6 +34,14 @@ const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
 // ---------- папки images/<название>_ММ_ДД_ГГГГ ----------
 
+// адреса страниц и файлов только латиницей: кириллица в ссылках превращается в %D0%BF…
+const LATIN = Object.fromEntries(
+  'а:a б:b в:v г:g д:d е:e ё:e ж:zh з:z и:i й:y к:k л:l м:m н:n о:o п:p р:r с:s т:t у:u ф:f х:kh ц:ts ч:ch ш:sh щ:sch ъ: ы:y ь: э:e ю:yu я:ya ә:a ғ:g қ:q ң:n ө:o ұ:u ү:u һ:h і:i'
+    .split(' ').map((p) => p.split(':')),
+);
+const slug = (s) =>
+  s.normalize('NFC').toLowerCase().replace(/[^a-z0-9]/g, (c) => LATIN[c] ?? '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'x';
+
 async function fromFolders() {
   const root = path.join(ROOT, 'images');
   const dirs = (await readdir(root, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
@@ -45,13 +53,12 @@ async function fromFolders() {
       console.warn(`  пропускаю images/${name}: нужно имя вида nazvanie_ММ_ДД_ГГГГ`);
       continue;
     }
-    const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
     const id = `${date}-${slug(m[1])}`;
     const files = (await readdir(path.join(root, name)))
       .filter((f) => /\.(jpe?g|png|webp|avif|tiff?)$/i.test(f))
       .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
       .map((f) => ({ name: `${id}-${slug(path.parse(f).name)}`, src: path.join(root, name, f) }));
-    events.push(makeEvent({ id, date, source: 'folder', title: capital(m[1].replace(/[-_]+/g, ' ')), files }));
+    events.push(makeEvent({ id, date, source: 'folder', title: capital(m[1].normalize('NFC').replace(/[-_]+/g, ' ')), files }));
   }
   return events;
 }

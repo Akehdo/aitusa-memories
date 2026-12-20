@@ -7,6 +7,8 @@ const FAR_IN = 10; // ближе этого фото полностью проя
 const FAR_OUT = 22; // дальше этого ничего не видно
 const TITLE_AT = 9; // на каком расстоянии от названия останавливаемся при переходе
 const HOME_HUE = 252;
+const DRAG = 0.05; // сколько пролетаем за пиксель свайпа
+const GLIDE_MAX = 42; // предел скорости по инерции: быстрее снимки не успевают загрузиться
 const PER_EVENT = 16; // остальные фото есть на странице события
 
 const vert = /* glsl */ `
@@ -60,6 +62,8 @@ export class Tunnel {
   private cur = -TITLE_AT;
   private target = -TITLE_AT;
   private vel = 0;
+  private glide = 0;
+  private dragging = false;
   private flight: { from: number; to: number; t: number; dur: number } | null = null;
   private pointer = new THREE.Vector2(9, 9);
   private look = new THREE.Vector2();
@@ -173,40 +177,63 @@ export class Tunnel {
       this.push(clamp(px, -240, 240) * 0.016);
     }, { passive: false });
 
-    let drag: { x: number; y: number; moved: number } | null = null;
+    // тянуть можно за весь экран, включая нижнюю панель
+    const zone = c.parentElement!;
+    let drag: { id: number; x: number; y: number; axis: 'x' | 'y' | null; speed: number; at: number; onCanvas: boolean } | null = null;
     const aim = (e: PointerEvent) => {
       const r = c.getBoundingClientRect();
       this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
     };
-    c.addEventListener('pointerdown', (e) => {
-      c.setPointerCapture(e.pointerId);
-      drag = { x: e.clientX, y: e.clientY, moved: 0 };
+    zone.addEventListener('pointerdown', (e) => {
+      if (drag || e.button) return;
+      const caught = Math.abs(this.glide) > 3;
+      this.glide = 0; // касание останавливает полёт по инерции
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, speed: 0, at: e.timeStamp, onCanvas: e.target === c && !caught };
       aim(e);
     });
-    c.addEventListener('pointermove', (e) => {
+    zone.addEventListener('pointermove', (e) => {
       aim(e);
-      if (!drag) return;
-      const step = drag.y - e.clientY + (drag.x - e.clientX);
-      drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = drag.x - e.clientX;
+      const dy = drag.y - e.clientY;
+      if (!drag.axis) {
+        if (Math.hypot(dx, dy) < 8) return;
+        // ось выбираем один раз, чтобы при диагональном свайпе движения не гасили друг друга
+        drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        zone.setPointerCapture(e.pointerId); // после захвата кнопка под пальцем не нажмётся
+        this.dragging = true;
+      }
+      const step = (drag.axis === 'x' ? dx : dy) * DRAG;
+      const dt = Math.max(1, e.timeStamp - drag.at) / 1000;
+      drag.speed += (step / dt - drag.speed) * Math.min(1, dt * 25);
       drag.x = e.clientX;
       drag.y = e.clientY;
-      if (drag.moved > 6) this.push(step * 0.035);
+      drag.at = e.timeStamp;
+      this.push(step);
     });
-    c.addEventListener('pointerup', (e) => {
-      if (drag && drag.moved <= 6) {
+    const release = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      drag = null;
+      this.dragging = false;
+      if (d.axis) {
+        // палец замер перед отпусканием: значит, хотели остановиться
+        if (e.timeStamp - d.at < 90) this.glide = clamp(d.speed, -GLIDE_MAX, GLIDE_MAX);
+      } else if (d.onCanvas && e.type === 'pointerup') {
         const s = this.pick();
         if (s) this.onPick(s.ev, s.index);
       }
-      drag = null;
       if (e.pointerType !== 'mouse') this.pointer.set(9, 9);
-    });
-    c.addEventListener('pointercancel', () => { drag = null; });
-    c.addEventListener('pointerleave', () => this.pointer.set(9, 9));
+    };
+    zone.addEventListener('pointerup', release);
+    zone.addEventListener('pointercancel', release);
+    zone.addEventListener('pointerleave', () => this.pointer.set(9, 9));
   }
 
   push(by: number) {
     if (this.flight) { this.flight = null; this.target = this.cur; }
     this.idle = 0;
+    this.glide = 0;
     this.target += by;
   }
 
@@ -225,6 +252,7 @@ export class Tunnel {
 
   private fly(from: number, to: number, dur: number) {
     this.idle = 0;
+    this.glide = 0;
     if (calm.matches) { this.cur = this.target = to; return; }
     this.cur = from;
     this.flight = { from, to, t: 0, dur };
@@ -296,9 +324,14 @@ export class Tunnel {
       this.cur = this.target = f.from + (f.to - f.from) * k;
       if (f.t === 1) this.flight = null;
     } else {
+      if (Math.abs(this.glide) > 0.05) {
+        this.target += this.glide * dt;
+        this.glide *= Math.exp(-dt * 1.9);
+        this.idle = 0;
+      } else this.glide = 0;
       this.idle += dt;
       if (this.idle > 3 && !calm.matches) this.target += dt * 0.35; // медленный дрейф, пока никто не крутит
-      this.cur += (this.target - this.cur) * (1 - Math.exp(-dt * (calm.matches ? 30 : 5)));
+      this.cur += (this.target - this.cur) * (1 - Math.exp(-dt * (calm.matches ? 30 : this.dragging || this.glide ? 16 : 5)));
     }
     this.vel += ((this.cur - before) / dt - this.vel) * (1 - Math.exp(-dt * 9));
   }
