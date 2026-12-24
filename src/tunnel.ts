@@ -144,7 +144,7 @@ export class Tunnel {
       const list = this.events[ev].photos;
       this.addPhoto(ev, (Math.floor(i / this.events.length) * 3 + 1) % list.length, -6.5 + i * 0.8);
     }
-    this.addTitle('Aitusa memories', 0);
+    this.addTitle('AITUSA Memories', 0);
     let d = 8;
     this.segments.push({ ev: -1, start: -8, end: d - 2, title: 0, hue: HOME_HUE });
 

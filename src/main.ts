@@ -1,12 +1,14 @@
 import '@fontsource-variable/sofia-sans-extra-condensed';
 import '@fontsource-variable/sofia-sans';
 import './style.css';
-import { type Manifest, el, eventsCount, ground, loadManifest, longDate } from './data';
+import { type Manifest, el, eventsCount, ground, loadManifest, longDate, shortDate } from './data';
 import { Pages, words } from './pages';
 import { Tunnel } from './tunnel';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const home = $('#home');
+const loading = el('p', { className: 'loading', textContent: 'Загружаем фотографии' });
+home.append(loading);
 
 async function boot() {
   let m: Manifest;
@@ -14,6 +16,7 @@ async function boot() {
     m = await loadManifest();
     if (!m.events.length) throw new Error('empty');
   } catch {
+    loading.remove();
     home.append(el('p', { className: 'empty', textContent: 'Фотографий пока нет. Положите папку с ними в images/ и запустите npm run photos' }));
     return;
   }
@@ -22,15 +25,15 @@ async function boot() {
   const total = m.events.reduce((a, e) => a + e.photos.length, 0);
 
   // названия рисуются на canvas, поэтому шрифт нужен заранее
-  const sample = m.events.map((e) => e.title).join('') + 'Aitusa memories';
+  const sample = m.events.map((e) => e.title).join('') + 'AITUSA Memories';
   await document.fonts.load('850 100px "Sofia Sans Extra Condensed Variable"', sample).catch(() => {});
 
   let tunnel: Tunnel | null = null;
   try {
     tunnel = new Tunnel($<HTMLCanvasElement>('#tunnel'), m.events);
   } catch {
-    // нет WebGL: вместо тоннеля сразу список событий
-    if (!location.hash.startsWith('#/e')) location.replace('#/events');
+    // нет WebGL: тоннель недоступен, главной становится список событий
+    $('#top [data-page=home]').hidden = true;
   }
 
   if (tunnel) {
@@ -38,7 +41,7 @@ async function boot() {
     const ticks = $('#ticks');
     const most = Math.max(...m.events.map((e) => e.photos.length));
     const marks = m.events.map((e, i) => {
-      const b = el('button', { type: 'button', title: e.title, ariaLabel: `${e.title}, ${longDate(e.date)}` }, el('i'));
+      const b = el('button', { type: 'button', title: e.title, ariaLabel: `${e.title}, ${longDate(e.date)}` }, el('i'), el('span', { textContent: shortDate(e.date) }));
       b.style.setProperty('--tick', ground(e.hue));
       b.style.setProperty('--h', String(0.25 + 0.75 * (e.photos.length / most)));
       b.addEventListener('click', () => t.flyTo(i));
@@ -48,7 +51,6 @@ async function boot() {
 
     const now = $('#now');
     const open = $<HTMLAnchorElement>('#open');
-    const all = $('#all');
     t.onSegment = (i) => {
       const e = m.events[i];
       now.replaceChildren(
@@ -58,7 +60,6 @@ async function boot() {
           : `${eventsCount(m.events.length)}, ${total} фото` }));
       open.textContent = e ? 'Открыть событие' : 'Все события';
       open.href = e ? `#/e/${e.id}` : '#/events';
-      all.hidden = !e;
       marks.forEach((b, j) => { b.ariaCurrent = j === i ? 'true' : null; });
       if (e) ticks.scrollTo({ left: marks[i].offsetLeft - ticks.offsetLeft - 80, behavior: 'smooth' });
     };
@@ -69,6 +70,10 @@ async function boot() {
   let started = false;
   const route = () => {
     const covered = pages.route();
+    if (!covered && !tunnel) { location.replace('#/events'); return; }
+    for (const a of document.querySelectorAll<HTMLElement>('#top [data-page]')) {
+      a.ariaCurrent = (a.dataset.page === 'home') !== covered ? 'page' : null;
+    }
     home.inert = covered;
     clearTimeout(timer);
     // тоннель замирает, только когда страница его уже закрыла
@@ -94,6 +99,7 @@ async function boot() {
   });
 
   await tunnel?.start();
+  loading.remove();
   started = true;
   if (!home.inert) tunnel?.resume();
   home.classList.add('ready');

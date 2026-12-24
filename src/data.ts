@@ -13,6 +13,9 @@ export async function loadManifest(): Promise<Manifest> {
 export const longDate = (d: string) =>
   new Date(`${d}T12:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '');
 
+export const shortDate = (d: string) =>
+  new Date(`${d}T12:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+
 const rules = new Intl.PluralRules('ru');
 export const eventsCount = (n: number) => {
   const r = rules.select(n);
