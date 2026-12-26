@@ -1,4 +1,4 @@
-// npm run photos                                   события из папок images/
+// npm run photos                                   события из папок images/ и общий зал из images/общие
 // npm run photos -- "C:\\путь\\к\\ChatExport" [--gap 10]   то же и экспорт Telegram
 import { readFile, readdir, writeFile, stat, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -42,11 +42,24 @@ const LATIN = Object.fromEntries(
 const slug = (s) =>
   s.normalize('NFC').toLowerCase().replace(/[^a-z0-9]/g, (c) => LATIN[c] ?? '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'x';
 
+const imagesIn = async (folder, id) =>
+  (await readdir(folder))
+    .filter((f) => /\.(jpe?g|png|webp|avif|tiff?)$/i.test(f))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .map((f) => ({ name: `${id}-${slug(path.parse(f).name)}`, src: path.join(folder, f) }));
+
+const COMMON = ['общие', 'common'];
+const commonFiles = [];
+
 async function fromFolders() {
   const root = path.join(ROOT, 'images');
   const dirs = (await readdir(root, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
   const events = [];
   for (const { name } of dirs) {
+    if (COMMON.includes(name.normalize('NFC').toLowerCase())) {
+      commonFiles.push(...(await imagesIn(path.join(root, name), 'common')));
+      continue;
+    }
     const m = name.match(/^(.+?)_(\d{2})_(\d{2})_(\d{4})$/);
     const date = m && `${m[4]}-${m[2]}-${m[3]}`;
     if (!m || Number.isNaN(Date.parse(date))) {
@@ -54,10 +67,7 @@ async function fromFolders() {
       continue;
     }
     const id = `${date}-${slug(m[1])}`;
-    const files = (await readdir(path.join(root, name)))
-      .filter((f) => /\.(jpe?g|png|webp|avif|tiff?)$/i.test(f))
-      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-      .map((f) => ({ name: `${id}-${slug(path.parse(f).name)}`, src: path.join(root, name, f) }));
+    const files = await imagesIn(path.join(root, name), id);
     events.push(makeEvent({ id, date, source: 'folder', title: capital(m[1].normalize('NFC').replace(/[-_]+/g, ' ')), files }));
   }
   return events;
@@ -130,7 +140,9 @@ const telegram = dir
 const events = [...(await fromFolders()), ...telegram].filter((e) => !e.hidden);
 if (!events.length) fail('Фотографий не нашлось: положите папку в images/ или укажите экспорт Telegram.');
 
-const done = await buildMedia(events);
+// снимки событий, отмеченные в events.json как общие
+const picks = events.flatMap((e) => edits[e.id]?.common ?? []);
+const done = await buildMedia(events, commonFiles, picks);
 await mkdir(path.dirname(editsPath), { recursive: true });
 await writeFile(editsPath, JSON.stringify(edits, null, 2) + '\n');
 console.log(`Готово, событий на сайте: ${done.length}. Названия правятся в content/events.json, после правки запустите импорт снова.`);

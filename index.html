@@ -4,31 +4,39 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>AITUSA Memories</title>
-    <meta name="description" content="Фотографии с мероприятий студенческого правительства" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23131722'/><path d='M4 4h10v8H4zM20 7h8v10h-8zM6 18h9v10H6zM19 22h7v5h-7z' fill='%2387b7ff'/></svg>" />
+    <meta name="description" content="Галерея фотографий студенческого правительства: общий зал и отдельный зал у каждого мероприятия" />
+    <meta name="theme-color" content="#1c0d0a" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M2 4h28v24H2z' fill='%235d3f14'/><path d='M4 6h24v20H4z' fill='%23e9c470'/><path d='M8 10h16v12H8z' fill='%237a1626'/></svg>" />
   </head>
   <body>
     <header class="top" id="top">
       <a class="brand" href="#/">AITUSA Memories</a>
       <nav class="top-nav" aria-label="Разделы">
-        <a href="#/" data-page="home">Тоннель</a>
-        <a href="#/events" data-page="events">События</a>
+        <a href="#/" data-page="home">Галерея</a>
+        <a href="#/halls" data-page="halls">Все залы</a>
       </nav>
     </header>
     <main id="home">
-      <h1 class="sr">AITUSA Memories</h1>
-      <canvas id="tunnel" aria-hidden="true"></canvas>
-      <div class="bar">
-        <div class="bar-now" id="now"></div>
-        <nav class="ticks" id="ticks" aria-label="События по времени"></nav>
-        <div class="bar-actions">
-          <a class="btn btn-fill" id="open" href="#/events">Все события</a>
+      <div id="room">
+        <div id="candle" aria-hidden="true"></div>
+      </div>
+      <div class="hud" id="hud">
+        <nav class="plates" id="plates" aria-label="Залы галереи"></nav>
+        <p class="now" id="now" role="status"></p>
+        <div class="hud-actions">
+          <button type="button" class="btn" id="tour"></button>
+          <button type="button" class="btn" id="night" aria-pressed="false"></button>
         </div>
+        <i class="path" id="path"></i>
       </div>
     </main>
-    <section id="index" class="sheet" hidden tabindex="-1" aria-label="Все события"></section>
-    <section id="event" class="sheet" hidden tabindex="-1"></section>
+    <section id="halls" class="sheet" hidden tabindex="-1" aria-label="Все залы"></section>
+    <section id="album" class="sheet" hidden tabindex="-1"></section>
     <dialog id="box" aria-label="Просмотр фотографии"></dialog>
+    <div id="curtain" aria-hidden="true">
+      <i class="cloth l"></i><i class="cloth r"></i><i class="pelmet"></i>
+      <div class="curtain-text"><b>AITUSA Memories</b><span>Развешиваем фотографии</span></div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

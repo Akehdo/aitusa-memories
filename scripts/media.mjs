@@ -52,25 +52,19 @@ export const readManifest = () =>
 /**
  * @param {{id:string,title:string,date:string,source:string,files?:{name:string,src:string}[],photos?:object[],hue?:number}[]} events
  * У событий с photos снимки уже обработаны прошлым импортом, они переносятся как есть.
+ * @param {{name:string,src:string}[]} commonFiles фото без события, они висят только в общем зале
+ * @param {string[]} picks имена снимков событий, которые нужно повесить ещё и в общий зал
  */
-export async function buildMedia(events) {
+export async function buildMedia(events, commonFiles = [], picks = []) {
   events = [...events].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
   await mkdir(OUT, { recursive: true });
   const keep = new Set(['manifest.json']);
   const result = [];
   let prevHue = null;
 
-  for (const ev of events) {
-    if (ev.photos) {
-      for (const p of ev.photos) keep.add(p.s).add(p.l);
-      prevHue = ev.hue;
-      result.push(ev);
-      console.log(`  ${ev.date}  ${ev.title}: ${ev.photos.length} фото (без изменений)`);
-      continue;
-    }
-    const bins = new Array(BINS).fill(0);
+  const convert = async (files, bins) => {
     const photos = [];
-    for (const { name, src } of ev.files) {
+    for (const { name, src } of files) {
       const s = `${name}-s.webp`;
       const l = `${name}-l.webp`;
       try {
@@ -82,21 +76,39 @@ export async function buildMedia(events) {
           await sharp(path.join(OUT, l)).resize(SMALL, SMALL, { fit: 'inside', withoutEnlargement: true })
             .webp({ quality: 74 }).toFile(path.join(OUT, s));
         const { width, height } = await sharp(path.join(OUT, l)).metadata();
-        await addHues(path.join(OUT, s), bins);
+        if (bins) await addHues(path.join(OUT, s), bins);
         keep.add(s).add(l);
         photos.push({ s, l, w: width, h: height });
       } catch (e) {
         console.warn(`  пропускаю ${src}: ${e.message}`);
       }
     }
+    return photos;
+  };
+
+  for (const ev of events) {
+    if (ev.photos) {
+      for (const p of ev.photos) keep.add(p.s).add(p.l);
+      prevHue = ev.hue;
+      result.push(ev);
+      console.log(`  ${ev.date}  ${ev.title}: ${ev.photos.length} фото (без изменений)`);
+      continue;
+    }
+    const bins = new Array(BINS).fill(0);
+    const photos = await convert(ev.files, bins);
     if (!photos.length) continue;
     prevHue = pickHue(bins, prevHue);
     result.push({ id: ev.id, title: ev.title, date: ev.date, source: ev.source, hue: prevHue, photos });
     console.log(`  ${ev.date}  ${ev.title}: ${photos.length} фото`);
   }
 
+  const byName = new Map(result.flatMap((e) => e.photos).map((p) => [p.s.replace(/-s\.webp$/, ''), p]));
+  for (const n of picks) if (!byName.has(n)) console.warn(`  для общего зала нет снимка ${n}`);
+  const common = [...(await convert(commonFiles)), ...picks.map((n) => byName.get(n)).filter(Boolean)];
+  if (common.length) console.log(`  Общий зал: ${common.length} фото`);
+
   // убираем то, чего больше нет в манифесте (скрытые и удалённые фото)
   for (const f of await readdir(OUT)) if (!keep.has(f)) await rm(path.join(OUT, f));
-  await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify({ events: result }));
+  await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify({ events: result, common }));
   return result;
 }
