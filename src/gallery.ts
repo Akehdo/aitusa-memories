@@ -7,6 +7,7 @@ const TURN_IN = 3.1; // за сколько метров до арки взгл�
 const TURN_OUT = 2.9; // и за сколько после неё возвращается к стене
 const START = -5.4; // откуда зритель идёт к дверям
 const HOLD = 3600; // сколько экскурсия стоит у одной картины, мс
+const FRICTION = 2; // как быстро гаснет разбег после броска, 1/с
 const LANES = 5; // сколько снимков качаем одновременно, ближние первыми
 const FAR = 45; // дальше этого не идём пешком через все залы, а переносимся
 const NEAR = matchMedia('(pointer: coarse)').matches ? 15 : 24; // дальше этого снимки выгружаются из памяти
@@ -43,7 +44,9 @@ export class Gallery {
   private view = { h: 4.4, w: 6, dist: 5, c: 1.72, z: 0 };
   private pose: Pose = { x: START, y: EYE, z: 0, c: 1.72 };
   private target = 0;
-  private glide = 0;
+  private stops: number[] = []; // напротив чего встают: картины и вывески
+  private coast: { to: number; k: number } | null = null; // разбег после броска
+  private seekAt = 0;
   private vel = 0;
   private flight: { from: Pose; to: Pose; t: number; dur: number; done?: () => void } | null = null;
   private door = 0;
@@ -74,6 +77,7 @@ export class Gallery {
   private crew: { room: number; work: ReturnType<Palace['raise']> } | null = null;
   private ray = new THREE.Raycaster();
   private light = matchMedia('(pointer: coarse)').matches;
+  private sway = this.light ? 0.03 : 0.16; // поворот взгляда на ходу; на телефоне он уводил бы картину из-под пальца
 
   constructor(private canvas: HTMLCanvasElement, private halls: Hall[], private unique: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -138,6 +142,7 @@ export class Gallery {
     }, this.halls.map(about));
     this.palace = new Palace(this.plan, this.renderer, this.light);
     this.pictures = this.plan.pictures.map((p) => ({ ...p, mesh: null, state: 'idle', big: false }));
+    this.stops = [...new Set([...this.pictures.map((p) => p.x), ...this.plan.rooms.map((r) => r.sign.x)])].map((x) => this.bound(x)).sort((a, b) => a - b);
     this.crew = null;
     this.palace.doors(this.door);
     if (this.opened) this.pose.x = stops()[stop] ?? lerp(this.first, this.plan.end, at);
@@ -241,14 +246,15 @@ export class Gallery {
       this.push(clamp(e.deltaMode === 1 ? d * 32 : d, -260, 260) * 1.5);
     }, { passive: false });
 
-    let drag: { id: number; x: number; y: number; axis: 'x' | 'y' | null; speed: number; at: number } | null = null;
+    let drag: { id: number; x: number; y: number; axis: 'x' | 'y' | null; speed: number; at: number; from: number; start: number; boost: number } | null = null;
     c.addEventListener('pointerdown', (e) => {
       this.aim(e);
       if (drag || e.button) return;
-      this.moved = Math.abs(this.glide) > 80; // касание останавливает разбег, а не открывает снимок
-      this.glide = 0;
+      const boost = this.coast ? ((this.coast.to - this.target) * this.coast.k * this.W) / this.view.w : 0;
+      this.moved = Math.abs(boost) > 80; // касание останавливает разбег, а не открывает снимок
+      this.coast = null;
       if (!this.flight) this.target = this.pose.x;
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, speed: 0, at: e.timeStamp };
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, speed: 0, at: e.timeStamp, from: e.timeStamp, start: this.target, boost };
     });
     c.addEventListener('pointermove', (e) => {
       this.aim(e);
@@ -273,8 +279,12 @@ export class Gallery {
       const d = drag;
       drag = null;
       this.dragging = false;
-      if (d.axis && e.timeStamp - d.at < 90) this.glide = clamp(d.speed, -4200, 4200);
-      else if (!d.axis && !this.moved && e.type === 'pointerup' && this.opened) {
+      if (d.axis || this.moved) {
+        let v = d.axis && e.timeStamp - d.at < 90 ? clamp(d.speed, -4500, 4500) : 0;
+        // несколько быстрых свайпов подряд разгоняют, как в обычной ленте
+        if (v * d.boost > 0 && e.timeStamp - d.from < 350) v = clamp(v + d.boost, -14000, 14000);
+        this.land(v, this.target - d.start);
+      } else if (e.type === 'pointerup' && this.opened) {
         const p = this.pick();
         if (p) location.hash = `/h/${this.halls[p.hall].id}/${p.index + 1}`;
       }
@@ -301,13 +311,50 @@ export class Gallery {
     return this.pictures.find((p) => Math.abs(x - p.x) < p.w / 2 && Math.abs(y - p.y) < p.h / 2) ?? null;
   }
 
+  private nearest(x: number) { return this.stops.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a)); }
+
+  /** Палец отпустили, скорость в пикселях в секунду. На телефоне разбег кончается ровно напротив картины. */
+  private land(speed: number, pulled: number) {
+    if (!this.opened) return;
+    const v = (speed * this.view.w) / this.W, from = this.target;
+    let to = this.bound(from + v / FRICTION);
+    if (this.tall) {
+      // протянули хотя бы на четверть экрана: идём дальше, а не назад
+      to = this.nearest(to + (Math.abs(pulled) > this.view.w * 0.25 ? Math.sign(pulled) * this.view.w * 0.25 : 0));
+      // даже короткий бросок ведёт к следующей картине, а не возвращает к прежней
+      if (Math.abs(speed) > 220 && (to - from) * v <= 0)
+        to = (v > 0 ? this.stops.find((x) => x > from + 0.05) : this.stops.filter((x) => x < from - 0.05).at(-1)) ?? to;
+    }
+    const way = to - from;
+    if (Math.abs(way) < 0.002) return;
+    this.coast = { to, k: clamp(v / way, Math.abs(way) < 4 && this.tall ? 3.4 : FRICTION * 0.8, 8) };
+  }
+
+  /** Перемотка за полосу залов: доля пути от 0 до 1. Возвращает подпись места. */
+  seek(share: number): string {
+    if (!this.opened) return '';
+    this.settle();
+    this.stopTour();
+    this.flight = this.coast = null;
+    const x = this.nearest(lerp(this.first, this.plan.end, clamp(share, 0, 1)));
+    // через арки не идём: взгляд бы метался между стеной и проходом
+    if (this.roomAt(x) !== this.roomAt(this.pose.x) || Math.abs(x - this.pose.x) > 12) this.pose = { x, y: EYE, z: this.view.z, c: this.view.c };
+    if (x !== this.target) this.seekAt = performance.now();
+    this.target = x;
+    this.onMove();
+    this.wake();
+    const p = this.pictures.find((q) => this.bound(q.x) === x);
+    const h = this.halls[this.roomAt(x)];
+    return p ? `${h.label}, фото ${p.index + 1} из ${h.photos.length}` : h?.label ?? '';
+  }
+
   /** Сдвиг в пикселях экрана. В арках шаг длиннее, чтобы не застревать между залами. */
   push(px: number) {
     if (!this.opened) return;
     this.settle();
     this.stopTour();
     if (this.flight) { this.flight = null; this.target = this.pose.x; }
-    this.glide = 0;
+    this.coast = null;
     this.advance(px);
     this.onMove();
     this.wake();
@@ -323,8 +370,7 @@ export class Gallery {
     this.settle();
     this.stopTour();
     const here = this.target;
-    const xs = [...new Set([...this.pictures.map((p) => p.x), ...this.plan.rooms.map((r) => r.sign.x)])].map((x) => this.bound(x)).sort((a, b) => a - b);
-    const next = dir > 0 ? xs.find((x) => x > here + 0.3) : xs.filter((x) => x < here - 0.3).at(-1);
+    const next = dir > 0 ? this.stops.find((x) => x > here + 0.3) : this.stops.filter((x) => x < here - 0.3).at(-1);
     if (next !== undefined) this.flyTo({ x: next });
     this.onMove();
   }
@@ -346,7 +392,7 @@ export class Gallery {
 
   private flyTo(to: Partial<Pose>, done?: () => void, dur?: number) {
     const end: Pose = { x: this.pose.x, y: EYE, z: this.view.z, c: this.view.c, ...to };
-    this.glide = 0;
+    this.coast = null;
     this.target = end.x;
     if (calm.matches) {
       this.pose = end;
@@ -474,8 +520,7 @@ export class Gallery {
     this.settle();
     this.stopTour();
     if (Math.abs(p.x - this.pose.x) < (this.view.w - p.w) / 2 && this.turn(this.pose.x) < 0.05) return;
-    this.flight = null;
-    this.glide = 0;
+    this.flight = this.coast = null;
     this.pose = { x: this.bound(p.x), y: EYE, z: this.view.z, c: this.view.c };
     this.target = this.pose.x;
     this.draw(0);
@@ -591,11 +636,14 @@ export class Gallery {
       }
       if (f.t === 1) { done = f.done; this.flight = null; }
     } else if (!this.touring) {
-      if (Math.abs(this.glide) > 20) {
-        this.advance(this.glide * dt);
-        this.glide *= Math.exp(-dt * 2.3);
-      } else this.glide = 0;
-      p.x += (this.target - p.x) * (1 - Math.exp(-dt * (calm.matches ? 60 : this.dragging || this.glide ? 16 : 5)));
+      const c = this.coast;
+      if (c) {
+        this.target = lerp(c.to, this.target, Math.exp(-dt * c.k));
+        if (Math.abs(c.to - this.target) < 0.002) { this.target = c.to; this.coast = null; }
+      }
+      // под пальцем картина не должна отставать
+      const grip = calm.matches ? 60 : this.light && (this.dragging || c) ? 45 : this.dragging || c || now - this.seekAt < 500 ? 16 : 5;
+      p.x += (this.target - p.x) * (1 - Math.exp(-dt * grip));
       const back = 1 - Math.exp(-dt * 4);
       p.y += (EYE - p.y) * back;
       p.z += (this.view.z - p.z) * back;
@@ -608,7 +656,7 @@ export class Gallery {
     this.draw(dt);
     this.tune(real);
 
-    const busy = this.flight || this.dragging || this.glide || this.touring || this.night !== this.wantNight || this.night > 0
+    const busy = this.flight || this.dragging || this.coast || this.touring || this.night !== this.wantNight || this.night > 0
       || (this.opened && Math.abs(this.target - p.x) > 0.002) || now < this.restAt;
     this.raf = busy && !(calm.matches && now > this.restAt - 7000) ? requestAnimationFrame(this.tick) : 0;
     done?.();
@@ -620,7 +668,7 @@ export class Gallery {
     const cam = this.camera;
     const turn = this.turn(x);
     cam.position.set(x + this.look.x * 0.12, y + this.look.y * 0.05, z);
-    cam.rotation.set(0, -(turn * Math.PI) / 2 - this.look.x * 0.045 - (1 - turn) * (calm.matches ? 0 : clamp(this.vel * 0.028, -0.16, 0.16)), 0);
+    cam.rotation.set(0, -(turn * Math.PI) / 2 - this.look.x * 0.045 - (1 - turn) * (calm.matches ? 0 : clamp(this.vel * 0.028, -this.sway, this.sway)), 0);
     cam.updateMatrixWorld();
     cam.updateProjectionMatrix();
     // сдвиг кадра вместо наклона камеры: вертикали остаются прямыми, как на архитектурной съёмке
@@ -639,8 +687,9 @@ export class Gallery {
     }
 
     this.staff(x, turn);
-    // в полёте качаем снимки там, куда летим, а не всё по дороге
-    this.stock(this.flight ? this.flight.to.x : Math.max(x, this.first));
+    // в полёте и на быстром разбеге качаем снимки там, где остановимся, а не всё по дороге
+    const ahead = this.flight?.to.x ?? (this.coast && Math.abs(this.vel) > 9 ? this.coast.to : x);
+    if (performance.now() - this.seekAt > 90) this.stock(Math.max(ahead, this.first));
     for (const p of this.pictures) {
       if (!p.mesh) continue;
       const off = Math.abs(p.x - x);

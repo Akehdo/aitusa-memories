@@ -121,6 +121,40 @@ function controls(gallery: Gallery, halls: Hall[]) {
     rooms.append(b);
     return b;
   });
+  // полосу можно тянуть: длинный зал проматывается за одно движение
+  let hold: { id: number; x: number; on: boolean } | null = null;
+  const shareAt = (x: number) => {
+    const edges = [0, ...gallery.marks, 1];
+    const boxes = parts.map((b) => b.getBoundingClientRect());
+    const i = Math.max(0, boxes.filter((r) => x >= r.left).length - 1);
+    return edges[i] + (edges[i + 1] - edges[i]) * Math.min(1, Math.max(0, (x - boxes[i].left) / boxes[i].width));
+  };
+  rooms.addEventListener('pointerdown', (e) => { if (!hold && !e.button) hold = { id: e.pointerId, x: e.clientX, on: false }; });
+  rooms.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== hold?.id) return;
+    if (!hold.on) {
+      if (Math.abs(e.clientX - hold.x) < 6) return;
+      hold.on = true;
+      rooms.setPointerCapture(e.pointerId);
+      rooms.classList.add('seek');
+    }
+    say(gallery.seek(shareAt(e.clientX)));
+  });
+  const drop = (e: PointerEvent) => {
+    if (e.pointerId !== hold?.id) return;
+    if (hold.on) {
+      rooms.classList.remove('seek');
+      say();
+      // после перетаскивания браузер пришлёт ещё и нажатие, оно увело бы в начало зала
+      const eat = (c: Event) => c.stopPropagation();
+      rooms.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => rooms.removeEventListener('click', eat, true));
+    }
+    hold = null;
+  };
+  addEventListener('pointerup', drop);
+  addEventListener('pointercancel', drop);
+
   gallery.onHall = (i) => parts.forEach((b, j) => { b.ariaCurrent = j === i ? 'true' : null; });
   gallery.onProgress = (k) => {
     const edges = [0, ...gallery.marks, 1];
@@ -141,7 +175,7 @@ function controls(gallery: Gallery, halls: Hall[]) {
 
   // ---------- экскурсия и ночь ----------
   const now = $('#now');
-  let hint = matchMedia('(pointer: coarse)').matches ? 'Проведите по экрану, чтобы идти' : 'Крутите колесо, чтобы идти';
+  let hint = matchMedia('(pointer: coarse)').matches ? 'Листайте пальцем, полосу внизу можно тянуть' : 'Крутите колесо, чтобы идти';
   const night = $<HTMLButtonElement>('#night'), tour = $<HTMLButtonElement>('#tour');
   let dark = false;
   const say = (text = '') => {

@@ -83,9 +83,11 @@ export class Pages {
         if (!e.isIntersecting) continue;
         (e.target as HTMLElement).style.setProperty('--i', String(i++));
         e.target.classList.add('in');
+        e.target.querySelector('img')!.loading = 'eager';
         this.watcher.unobserve(e.target);
       }
-    });
+      // на телефоне листают быстро: снимки загружаются и проявляются за пару экранов до края
+    }, { root: this.album, rootMargin: matchMedia('(pointer: coarse)').matches ? '0px 0px 200%' : '0px' });
     this.buildIndex();
     this.bindBox();
     // читают вниз: шапка уходит, потянули назад: возвращается

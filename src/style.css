@@ -70,9 +70,13 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   display: flex; align-items: flex-end; gap: clamp(18px, 4vw, 64px);
   padding: 0 var(--side) max(16px, env(safe-area-inset-bottom));
 }
-#rooms { flex: 1; min-width: 0; display: flex; gap: 10px; }
+#rooms { flex: 1; min-width: 0; display: flex; gap: 10px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #rooms button { flex: 1 1 0; min-width: 0; padding: 14px 0 9px; text-align: left; color: var(--dim); transition: color .4s; }
 #rooms i { display: block; height: 1px; margin-bottom: 9px; background: linear-gradient(var(--gold) 0 0) no-repeat 0 / calc(var(--done, 0) * 100%) 100%, var(--hair); }
+/* бегунок: за него перематывают */
+#rooms i { position: relative; }
+#rooms [aria-current] i::after { content: ''; position: absolute; top: 50%; left: calc(var(--done, 0) * 100%); width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: var(--gold); transition: scale .3s; }
+#rooms.seek [aria-current] i::after { scale: 1.8; }
 #rooms span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rooms button:hover, #rooms [aria-current] { color: var(--ivory); }
 /* залов много: подписан только тот, где стоит зритель */
@@ -201,6 +205,7 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   #rooms { position: relative; padding-bottom: 26px; gap: 6px; }
   #rooms button { padding: 20px 0 10px; }
   #rooms i { margin: 0; }
+  #rooms button { min-width: 24px; }
   #rooms span { position: absolute; left: 0; right: 0; bottom: 4px; opacity: 0; transition: opacity .5s; pointer-events: none; }
   #rooms [aria-current] span { opacity: 1; }
   #rooms b { display: none; }
@@ -213,6 +218,9 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   .row-2, .row-3 { flex-wrap: wrap; }
   .row-3 .cell:first-child { flex-basis: 100%; }
   .row { gap: 12px; }
+}
+@media (pointer: coarse) {
+  .cell { transition-duration: .5s, .6s; transition-delay: 0s; }
 }
 @media (max-height: 460px) {
   #now { bottom: 66px; }
