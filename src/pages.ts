@@ -1,4 +1,4 @@
-import { COMMON, type Hall, about, calm, el, longDate, media } from './data';
+import { COMMON, type Hall, type Photo, about, calm, el, longDate, media } from './data';
 import type { Frame, Gallery } from './gallery';
 
 const go = (hash: string) => { location.hash = hash; };
@@ -53,6 +53,7 @@ function words(text: string): Node[] {
 }
 
 export class Pages {
+  gallery: Gallery | null = null; // появится, когда загрузится трёхмерная часть
   private header = document.querySelector<HTMLElement>('#top')!;
   private index = document.querySelector<HTMLElement>('#halls')!;
   private album = document.querySelector<HTMLElement>('#album')!;
@@ -74,7 +75,7 @@ export class Pages {
   private closing = false;
   private watcher: IntersectionObserver;
 
-  constructor(private halls: Hall[], private gallery: Gallery | null) {
+  constructor(private halls: Hall[], private solid: boolean) {
     this.byId = new Map(halls.map((h) => [h.id, h]));
     this.watcher = new IntersectionObserver((list) => {
       let i = 0;
@@ -141,13 +142,21 @@ export class Pages {
 
   // ---------- все залы ----------
 
+  /** Браузер сам берёт лёгкий или крупный файл под размер экрана. */
+  private picture(p: Photo, width: number) {
+    const img = el('img', { alt: '', loading: 'lazy', decoding: 'async', sizes: `${width}px` });
+    img.srcset = `${media(p.s)} ${Math.round(SMALL * Math.min(1, p.w / p.h))}w, ${media(p.l)} ${p.w}w`;
+    img.src = media(p.s);
+    return img;
+  }
+
   /** Вход в зал: арка, за которой виден снимок. */
   private door(h: Hall) {
     // на обложке общий снимок: такой уже отобран для общего зала
     const best = this.byId.get(COMMON)?.photos.map((q) => q.s) ?? [];
     const p = (h.date && h.photos.find((q) => best.includes(q.s))) || h.photos[Math.min(1, h.photos.length - 1)];
     const a = el('a', { className: 'door', href: `#/e/${h.id}` },
-      el('span', { className: 'arch' }, el('span', {}, el('img', { src: media(p.l), alt: '', loading: 'lazy', decoding: 'async' }))),
+      el('span', { className: 'arch' }, el('span', {}, this.picture(p, Math.round(430 * (p.w / p.h))))),
       el('strong', { textContent: h.title }),
       el('span', { className: 'note', textContent: about(h) }));
     a.style.setProperty('--wall', h.wall);
@@ -209,7 +218,7 @@ export class Pages {
     });
     share.ariaLive = 'polite';
     const facts = el('div', { className: 'facts' }, el('p', { textContent: about(h) }));
-    if (this.gallery) facts.append(el('a', { className: 'btn', href: `#/h/${h.id}`, textContent: 'Смотреть на стене' }));
+    if (this.solid) facts.append(el('a', { className: 'btn', href: `#/h/${h.id}`, textContent: 'Смотреть на стене' }));
     facts.append(share);
     return facts;
   }

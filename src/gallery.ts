@@ -1,17 +1,19 @@
 import * as THREE from 'three';
 import { type Hall, about, calm, count, media, shots } from './data';
-import { BACK, type Hung, Palace, type PhotoMaterial, type Plan, WALL, hang } from './palace';
+import { BACK, type Hung, Palace, type PhotoMesh, type Plan, WALL, hang } from './palace';
 
 const EYE = 1.68; // высота глаз
 const TURN_IN = 3.1; // за сколько метров до арки взгляд поворачивается вперёд
 const TURN_OUT = 2.9; // и за сколько после неё возвращается к стене
 const START = -5.4; // откуда зритель идёт к дверям
 const HOLD = 3600; // сколько экскурсия стоит у одной картины, мс
+const LANES = 5; // сколько снимков качаем одновременно, ближние первыми
+const FAR = 45; // дальше этого не идём пешком через все залы, а переносимся
 const NEAR = matchMedia('(pointer: coarse)').matches ? 15 : 24; // дальше этого снимки выгружаются из памяти
 
 /** Где стоит зритель: x вдоль залов, z от стены, y высота глаз, c высота центра кадра. */
 interface Pose { x: number; y: number; z: number; c: number }
-interface Picture extends Hung { mesh: THREE.Mesh<THREE.PlaneGeometry, PhotoMaterial>; state: 'idle' | 'loading' | 'ready'; big: boolean }
+interface Picture extends Hung { mesh: PhotoMesh | null; state: 'idle' | 'loading' | 'ready'; big: boolean; job?: Promise<void> }
 export interface Frame { x: number; y: number; width: number; height: number }
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
@@ -62,9 +64,15 @@ export class Gallery {
   private active = -1;
   private slow = 0;
   private ratio: number;
-  private mirrored = true;
+  private mirrored = false; // отражения включаются, когда для них готовы шейдеры
+  private weak = false;
+  private shine = 0;
+  private ready = false; // можно рисовать
+  private warming = false;
+  private resized = false;
+  private warmed: Promise<void> = Promise.resolve();
+  private crew: { room: number; work: ReturnType<Palace['raise']> } | null = null;
   private ray = new THREE.Raycaster();
-  private loader = new THREE.TextureLoader();
   private light = matchMedia('(pointer: coarse)').matches;
 
   constructor(private canvas: HTMLCanvasElement, private halls: Hall[], private unique: number) {
@@ -86,12 +94,13 @@ export class Gallery {
   private resize() {
     const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
     if (!W || !H || (W === this.W && H === this.H)) return;
+    if (this.warming) { this.resized = true; return; } // пересоберём, когда закончится подготовка
     this.W = W;
     this.H = H;
     const a = W / H;
     const tall = a < 0.82;
     // на телефоне держим ширину стены, на компьютере высоту
-    const v = tall ? { w: 2.72, h: clamp(2.72 / a, 4.2, 6.3), dist: 5.5, z: 0.5, c: 2.05 } : { h: Math.max(4.45, 3.6 / a), w: 0, dist: 5, z: 0, c: 1.86 };
+    const v = tall ? { w: 2.72, h: clamp(2.72 / a, 4.75, 6.3), dist: 5.5, z: 0.5, c: 2.05 } : { h: Math.max(4.45, 3.6 / a), w: 0, dist: 5, z: 0, c: 1.86 };
     v.w = v.h * a;
     this.view = v;
     this.camera.aspect = a;
@@ -123,11 +132,85 @@ export class Gallery {
       note: `Галерея студенческого правительства. ${count(events, 'событие', 'события', 'событий')}, ${shots(this.unique)}`,
     }, this.halls.map(about));
     this.palace = new Palace(this.plan, this.renderer, this.light);
-    // меши созданы в порядке залов, а внутри зала в порядке развески
-    this.pictures = this.plan.pictures.map((p, i) => ({ ...p, mesh: this.palace.photos[i], state: 'idle', big: false }));
+    this.pictures = this.plan.pictures.map((p) => ({ ...p, mesh: null, state: 'idle', big: false }));
+    this.crew = null;
     this.palace.doors(this.door);
     if (this.opened) this.pose.x = lerp(this.first, this.plan.end, at);
     this.active = -1;
+    this.finish(this.roomAt(this.pose.x));
+    this.stock(Math.max(this.pose.x, this.first));
+    this.warmed = this.warm();
+  }
+
+  /** Шейдеры компилируются в фоне: страница не замирает, а первый кадр выходит сразу готовым. */
+  private async warm() {
+    const { palace, renderer } = this;
+    this.ready = this.mirrored = false;
+    this.shine = 0;
+    this.warming = true;
+    await renderer.compileAsync(palace.scene, this.camera);
+    this.ready = true;
+    this.wake();
+    void this.polish();
+  }
+
+  /** Отражения в паркете рисуются отдельным набором шейдеров, их ждать не нужно. */
+  private async polish() {
+    const { palace, renderer } = this;
+    if (!this.weak) {
+      palace.scene.remove(palace.floor);
+      renderer.setRenderTarget(this.pool);
+      const done = renderer.compileAsync(palace.scene, this.under);
+      renderer.setRenderTarget(null);
+      palace.scene.add(palace.floor);
+      await done;
+      this.mirrored = true;
+    }
+    this.warming = false;
+    if (this.resized) { this.resized = false; this.resize(); }
+    this.wake();
+  }
+
+  // ---------- залы строятся вокруг зрителя ----------
+
+  private roomAt(x: number) {
+    let i = 0;
+    this.plan.rooms.forEach((r, j) => { if (x > r.x0 - WALL / 2) i = j; });
+    return i;
+  }
+
+  /** Достраивает зал сразу, если зритель уже там. */
+  private finish(room: number) {
+    if (room < 0 || room >= this.plan.rooms.length || this.palace.has(room)) return;
+    if (this.crew?.room !== room) this.crew = { room, work: this.palace.raise(room) };
+    while (!this.advanceCrew());
+  }
+
+  private advanceCrew() {
+    const { room, work } = this.crew!;
+    const r = work.next();
+    if (!r.done) return false;
+    this.pictures.filter((p) => p.hall === room).forEach((p, i) => { p.mesh = r.value[i]; });
+    this.crew = null;
+    return true;
+  }
+
+  private staff(x: number, turn: number) {
+    const here = this.roomAt(x);
+    this.finish(here);
+    if (turn > 0 && x > this.plan.rooms[here].x1 - TURN_IN - WALL) this.finish(here + 1);
+    const has = (i: number) => i < 0 || i >= this.plan.rooms.length || this.palace.has(i);
+    const next = [here + 1, here - 1, here + 2].find((i) => !has(i));
+    if (next !== undefined) {
+      if (!this.crew) this.crew = { room: next, work: this.palace.raise(next) };
+      const end = performance.now() + 4;
+      while (performance.now() < end && !this.advanceCrew());
+      return;
+    }
+    const old = this.palace.built.find((i) => i < here - 2 || i > here + 3);
+    if (old === undefined) return;
+    for (const p of this.pictures) if (p.hall === old) { this.unload(p); p.mesh = null; }
+    this.palace.raze(old);
   }
 
   private dispose() {
@@ -268,7 +351,15 @@ export class Gallery {
       return;
     }
     const far = Math.abs(end.x - this.pose.x);
-    this.flight = { from: { ...this.pose }, to: end, t: 0, dur: dur ?? 900 + Math.min(3600, far * 130), done };
+    const go = (d: number) => { this.flight = { from: { ...this.pose }, to: end, t: 0, dur: d, done }; };
+    if (far > FAR) {
+      // далеко: гасим сцену и открываем её уже у цели
+      this.canvas.animate([{ opacity: 1 }, { opacity: 0, offset: 0.4 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], 1000);
+      this.flight = { from: { ...this.pose }, to: { ...this.pose }, t: 0, dur: 420, done: () => {
+        this.pose = { ...end, x: this.bound(end.x - Math.sign(end.x - this.pose.x) * 2.4) };
+        go(1500);
+      } };
+    } else go(dur ?? 900 + Math.min(3600, far * 130));
     this.wake();
   }
 
@@ -276,8 +367,9 @@ export class Gallery {
 
   /** Ждём снимки у входа, чтобы за дверями сразу было на что смотреть. */
   async prepare() {
-    const first = this.pictures.filter((p) => p.x < this.first + 9);
-    await Promise.race([Promise.all(first.map((p) => this.load(p))), new Promise((r) => setTimeout(r, 4000))]);
+    await this.warmed;
+    const first = this.pictures.filter((p) => p.hall === 0).slice(0, 3);
+    await Promise.race([Promise.all(first.map((p) => this.load(p))), new Promise((r) => setTimeout(r, 1200))]);
   }
 
   /** Двери распахиваются, зритель входит и поворачивается к первой стене. */
@@ -293,7 +385,7 @@ export class Gallery {
     }
     this.entering = true;
     this.pose.x = START;
-    this.flyTo({ x: this.first }, () => { this.entering = false; }, 6200);
+    this.flyTo({ x: this.first }, () => { this.entering = false; }, 4600);
   }
 
   /** Зритель начал листать, не дождавшись конца входа. */
@@ -358,10 +450,12 @@ export class Gallery {
   frame(hall: string, i: number): Frame | null {
     const p = this.pictures.find((q) => this.halls[q.hall].id === hall && q.index === i);
     if (!p) return null;
-    const g = p.mesh.geometry.parameters;
+    const m = p.mesh;
+    if (!m) return null;
+    const g = m.geometry.parameters;
     const r = this.canvas.getBoundingClientRect();
     const at = (sx: number, sy: number) => {
-      const v = new THREE.Vector3(p.mesh.position.x + (sx * g.width) / 2, p.mesh.position.y + (sy * g.height) / 2, p.mesh.position.z).project(this.camera);
+      const v = new THREE.Vector3(m.position.x + (sx * g.width) / 2, m.position.y + (sy * g.height) / 2, m.position.z).project(this.camera);
       return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height, v.z];
     };
     const [x, y, z] = at(-1, 1), [x2, y2, z2] = at(1, -1);
@@ -384,32 +478,66 @@ export class Gallery {
 
   // ---------- снимки ----------
 
-  /** close: к картине подходят вплотную, нужен крупный файл. */
-  private async load(p: Picture, close = false) {
-    if (p.state === 'loading' || (p.state === 'ready' && (p.big || !close))) return;
-    const old = p.mesh.material.uniforms.uMap.value as THREE.Texture | null;
+  /** Сначала лёгкий файл, крупный только для close: зритель стоит у большой картины. */
+  private load(p: Picture, close = false) {
+    if (p.state === 'idle' || (p.state === 'ready' && close && !p.big)) p.job = this.fetchPhoto(p, close);
+    return p.job;
+  }
+
+  private async fetchPhoto(p: Picture, big: boolean) {
     p.state = 'loading';
     const photo = this.halls[p.hall].photos[p.index];
-    const big = close || (p.h / this.view.h) * this.H * this.ratio > 760;
     try {
-      const t = await this.loader.loadAsync(media(big ? photo.l : photo.s));
+      const r = await fetch(media(big ? photo.l : photo.s));
+      if (!r.ok) throw new Error(String(r.status));
+      const image = await createImageBitmap(await r.blob()); // распаковка идёт не в главном потоке
+      const u = p.mesh?.material.uniforms;
+      if (!u) { image.close(); p.state = 'idle'; return; } // зал успели разобрать
+      const t = new THREE.Texture(image);
+      t.flipY = false;
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 8;
-      p.mesh.material.uniforms.uMap.value = t;
-      old?.dispose();
+      t.needsUpdate = true;
+      t.addEventListener('dispose', () => image.close());
+      (u.uMap.value as THREE.Texture | null)?.dispose();
+      u.uMap.value = t;
       p.big = big;
       p.state = 'ready';
       this.wake();
     } catch {
-      if (old) p.state = 'ready';
-      // файл не загрузился: рама остаётся пустой
+      // сеть моргнула: рама пока пустая, через несколько секунд попробуем снова
+      setTimeout(() => { if (p.state === 'loading') p.state = p.mesh?.material.uniforms.uMap.value ? 'ready' : 'idle'; }, 5000);
+    }
+  }
+
+  /** Очередь снимков вокруг точки x: ближние раньше, дальние выгружаются. */
+  private stock(x: number) {
+    let free = LANES;
+    const wait: Picture[] = [];
+    for (const p of this.pictures) {
+      const off = Math.abs(p.x - x);
+      if (p.state === 'loading') free--;
+      else if (p.state === 'idle' && p.mesh && off < NEAR) wait.push(p);
+      else if (p.state === 'ready' && off > NEAR + 8 && Math.abs(p.x - this.pose.x) > NEAR + 8) this.unload(p);
+    }
+    if (free <= 0) return;
+    if (wait.length) {
+      wait.sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x));
+      for (const p of wait.slice(0, free)) void this.load(p);
+    } else if (!this.flight && Math.abs(this.vel) < 0.2) {
+      // остановились, соседние снимки на месте: меняем крупные картины в кадре на чёткий файл
+      const soft = this.pictures.find((p) => p.state === 'ready' && !p.big && Math.abs(p.x - x) < this.view.w / 2 && (p.h / this.view.h) * this.H * this.ratio > 760);
+      if (soft) void this.load(soft, true);
     }
   }
 
   private unload(p: Picture) {
-    (p.mesh.material.uniforms.uMap.value as THREE.Texture | null)?.dispose();
-    p.mesh.material.uniforms.uMap.value = null;
-    p.mesh.material.uniforms.uReady.value = 0;
+    const u = p.mesh?.material.uniforms;
+    if (u) {
+      (u.uMap.value as THREE.Texture | null)?.dispose();
+      u.uMap.value = null;
+      u.uReady.value = 0;
+    }
     p.state = 'idle';
     p.big = false;
   }
@@ -435,7 +563,7 @@ export class Gallery {
 
   wake() {
     this.restAt = performance.now() + 9000; // пылинки ещё немного летают и после остановки
-    if (this.raf) return;
+    if (this.raf || !this.ready) return;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
@@ -482,6 +610,7 @@ export class Gallery {
   };
 
   private draw(dt: number) {
+    if (!this.ready) return;
     const { x, y, z, c } = this.pose;
     const cam = this.camera;
     const turn = this.turn(x);
@@ -504,10 +633,12 @@ export class Gallery {
       this.palace.shared.uCandle.value.lerp(spot, dt ? 1 - Math.exp(-dt * 7) : 1);
     }
 
+    this.staff(x, turn);
+    // в полёте качаем снимки там, куда летим, а не всё по дороге
+    this.stock(this.flight ? this.flight.to.x : Math.max(x, this.first));
     for (const p of this.pictures) {
+      if (!p.mesh) continue;
       const off = Math.abs(p.x - x);
-      if (off < NEAR && this.night < 2) void this.load(p);
-      else if (off > NEAR + 8 && p.state === 'ready') this.unload(p);
       const u = p.mesh.material.uniforms;
       if (p.state === 'ready') u.uReady.value = Math.min(1, u.uReady.value + dt * 1.6 + (dt ? 0 : 1));
       // картина светлеет, когда к ней подходят
@@ -520,8 +651,7 @@ export class Gallery {
     this.reflect();
     this.renderer.render(this.palace.scene, cam);
 
-    let hall = 0;
-    this.halls.forEach((_, i) => { if (x > this.plan.rooms[i].x0 - WALL / 2) hall = i; });
+    const hall = Math.min(this.roomAt(x), this.halls.length - 1);
     if (hall !== this.active) { this.active = hall; this.onHall(hall); }
     this.onProgress(clamp((x - this.first) / (this.plan.end - this.first), 0, 1));
   }
@@ -530,8 +660,10 @@ export class Gallery {
   private reflect() {
     const { mirror, floor, scene } = this.palace;
     mirror.uMirror.value = this.pool.texture;
-    mirror.uShine.value = this.mirrored ? 1 : 0;
-    if (!this.mirrored) return;
+    const on = this.mirrored && !this.weak;
+    this.shine = on ? Math.min(1, this.shine + 0.03) : 0;
+    mirror.uShine.value = this.shine;
+    if (!on) return;
     const cam = this.camera, low = this.under;
     low.position.set(cam.position.x, -cam.position.y, cam.position.z);
     low.up.set(0, -1, 0);
@@ -558,7 +690,7 @@ export class Gallery {
       this.ratio = Math.max(1, this.ratio - 0.4);
       this.renderer.setPixelRatio(this.ratio);
       this.renderer.setSize(this.W, this.H, false);
-    } else this.mirrored = false;
+    } else this.weak = true;
   }
 }
 

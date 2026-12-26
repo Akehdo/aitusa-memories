@@ -91,7 +91,7 @@ const photoFrag = /* glsl */ `
   uniform sampler2D uMap; uniform float uReady, uLit, uNight; uniform vec3 uCandle;
   varying vec2 vUv; varying vec3 vPos;
   void main() {
-    vec3 c = mix(vec3(.16, .13, .1), texture2D(uMap, vUv).rgb, uReady);
+    vec3 c = mix(vec3(.16, .13, .1), texture2D(uMap, vec2(vUv.x, 1. - vUv.y)).rgb, uReady);
     // тень от рамы по верхнему и левому краю: снимок лежит в глубине багета
     vec2 e = smoothstep(vec2(0.), vec2(.05, .06), vec2(vUv.x, 1. - vUv.y));
     vec3 day = c * mix(.3, 1.04, uLit) * mix(.55, 1., e.x * e.y);
@@ -108,6 +108,10 @@ const photoFrag = /* glsl */ `
   }`;
 
 export type PhotoMaterial = THREE.ShaderMaterial;
+export type PhotoMesh = THREE.Mesh<THREE.PlaneGeometry, PhotoMaterial>;
+/** Построенный зал: own хранит то, что принадлежит только ему и уходит вместе с ним. */
+interface Raised { node: THREE.Group; x0: number; x1: number; own: { dispose(): void }[]; inks: THREE.MeshBasicMaterial[] }
+const CHUNK = 12; // рамы одного зала собраны кусками по столько метров: лишние отсекаются
 
 /** Свет по объёму комнаты: к углам, полу и потолку стены темнеют. */
 function shade(g: THREE.BufferGeometry, x0: number, x1: number) {
@@ -125,7 +129,6 @@ function shade(g: THREE.BufferGeometry, x0: number, x1: number) {
 
 export class Palace {
   scene = new THREE.Scene();
-  photos: THREE.Mesh<THREE.PlaneGeometry, PhotoMaterial>[] = [];
   leaves: THREE.Group[] = [];
   shared = { uNight: { value: 0 }, uCandle: { value: new THREE.Vector3(0, 1.7, BACK + 0.8) } };
   mirror = { uMirror: { value: null as THREE.Texture | null }, uMirrorMat: { value: new THREE.Matrix4() }, uShine: { value: 1 } };
@@ -140,10 +143,13 @@ export class Palace {
   private shafts: THREE.MeshBasicMaterial;
   private lustre: THREE.PointsMaterial;
   private dust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private groups: { node: THREE.Group; x0: number; x1: number }[] = [];
+  private raised = new Map<number, Raised>();
+  private kit: { gold: THREE.MeshStandardMaterial; ivory: THREE.Material; ebony: THREE.Material; mount: THREE.Material; shadow: THREE.Material; crystal: THREE.Material; cloth: ReturnType<typeof silk> };
+  /** Светлая дымка в дальней арке, пока зал за ней не построен. */
+  private haze = new THREE.Mesh(new THREE.PlaneGeometry(DOOR + 0.6, SPRING + DOOR).rotateY(-Math.PI / 2).translate(0, (SPRING + DOOR) / 2, 0), new THREE.MeshBasicMaterial());
   private disc = halo();
 
-  constructor(plan: Plan, renderer: THREE.WebGLRenderer, private light: boolean) {
+  constructor(private plan: Plan, renderer: THREE.WebGLRenderer, private light: boolean) {
     const { scene } = this;
     scene.background = new THREE.Color('#0d0b09');
     this.environment(renderer);
@@ -162,62 +168,9 @@ export class Palace {
     this.buildFloor(total);
     this.buildVestibule(gold, ivory);
 
-    const flames: number[] = [];
-    plan.rooms.forEach((room, i) => {
-      const node = new THREE.Group();
-      scene.add(node);
-      this.groups.push({ node, x0: room.x0, x1: room.x1 });
-      const add = (list: THREE.BufferGeometry[], m: THREE.Material, cast = true, lit = false) => {
-        if (!list.length) return;
-        const g = merge(list, m === shadow || m === this.glow ? ['position', 'normal', 'uv'] : undefined);
-        const mesh = new THREE.Mesh(lit ? shade(g, room.x0, room.x1) : g, m);
-        mesh.castShadow = cast;
-        mesh.receiveShadow = m !== shadow && m !== this.glow;
-        node.add(mesh);
-      };
-      const golds: THREE.BufferGeometry[] = [], ivories: THREE.BufferGeometry[] = [], paints: THREE.BufferGeometry[] = [];
-      const paint = new THREE.MeshStandardMaterial({ color: room.wall, roughness: 0.58, vertexColors: true });
-      const fabric = new THREE.MeshStandardMaterial({ color: new THREE.Color(room.wall).multiplyScalar(0.92), roughness: 0.8, map: cloth.map, roughnessMap: cloth.rough, vertexColors: true, metalness: 0.12 });
-
-      this.walls(room, plan.panelTop, paints, ivories, golds, node, fabric);
-      this.windows(room, paints, ivories, node);
-      this.partition(room, i === plan.rooms.length - 1, paints, ivories, golds);
-      flames.push(...this.chandelier((room.x0 + room.x1) / 2, golds, ivories, crystal, node));
-
-      const mine = plan.pictures.filter((p) => plan.rooms[p.hall] === room);
-      const woods: THREE.BufferGeometry[] = [], mounts: THREE.BufferGeometry[] = [], shades: THREE.BufferGeometry[] = [], lamps: THREE.BufferGeometry[] = [];
-      for (const p of mine) {
-        const ow = p.w - p.b * 2, oh = p.h - p.b * 2;
-        const at = (g: THREE.BufferGeometry, z = 0.03) => g.translate(p.x, p.y, BACK + z);
-        const path = rect(0, 0, ow, oh);
-        const pull = (s: Strip[], carved = false) => at(sweep(path, true, scale(s, p.b, p.b * 0.85), carved ? { step: p.b * 0.3, depth: p.b * 0.24, cuts: light ? 2 : 4 } : undefined));
-        let inset = 0;
-        if (p.ebony) {
-          golds.push(pull(EBONY.gold));
-          woods.push(pull(EBONY.wood));
-          inset = 0.05;
-          mounts.push(at(new THREE.PlaneGeometry(ow, oh), 0.035));
-        } else golds.push(pull(GILT.plain), pull(GILT.carved, true));
-        shades.push(at(new THREE.PlaneGeometry(p.w * 1.5, p.h * 1.5).translate(0.05, -0.13, 0), 0.012));
-        lamps.push(at(new THREE.PlaneGeometry(p.w * 2, p.h * 1.9).translate(0, p.h * 0.18, 0), 0.016));
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ow - inset * 2, oh - inset * 2), new THREE.ShaderMaterial({
-          vertexShader: photoVert, fragmentShader: photoFrag, toneMapped: false,
-          uniforms: { uMap: { value: null }, uReady: { value: 0 }, uLit: { value: 0 }, ...this.shared },
-        }));
-        mesh.position.set(p.x, p.y, BACK + 0.042);
-        node.add(mesh);
-        this.photos.push(mesh);
-      }
-      this.sign(room.sign, node, gold);
-
-      add(paints, paint, true, true);
-      add(ivories, ivory);
-      add(golds, gold);
-      add(woods, ebony);
-      add(mounts, mount, false);
-      add(shades, shadow, false);
-      add(lamps, this.glow, false);
-    });
+    this.kit = { gold, ivory, ebony, mount, shadow, crystal, cloth };
+    this.lustre = new THREE.PointsMaterial({ map: this.disc, color: '#ffd591', size: 0.34, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    scene.add(this.haze);
 
     // ---------- свет ----------
     this.sun.castShadow = true;
@@ -231,10 +184,108 @@ export class Palace {
 
     this.flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.disc, color: '#ffb45e', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
     scene.add(this.flame);
-    this.lustre = new THREE.PointsMaterial({ map: this.disc, color: '#ffd591', size: 0.34, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-    scene.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flames, 3)), this.lustre));
     this.dust = this.motes();
     scene.add(this.dust);
+  }
+
+  has(i: number) { return this.raised.has(i); }
+  get built() { return [...this.raised.keys()].filter((i) => i >= 0); }
+
+  /** Строит зал небольшими шагами, чтобы не задерживать кадры. Возвращает снимки в порядке развески. */
+  *raise(i: number): Generator<void, PhotoMesh[]> {
+    const { plan, kit, light } = this;
+    const room = plan.rooms[i];
+    const node = new THREE.Group();
+    const own: Raised['own'] = [], inks: Raised['inks'] = [], photos: PhotoMesh[] = [];
+    const add = (list: THREE.BufferGeometry[], m: THREE.Material, cast = true, lit = false) => {
+      if (!list.length) return;
+      const flat = m === kit.shadow || m === this.glow;
+      const g = merge(list, flat ? ['position', 'normal', 'uv'] : undefined);
+      const mesh = new THREE.Mesh(lit ? shade(g, room.x0, room.x1) : g, m);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = !flat;
+      node.add(mesh);
+    };
+    const golds: THREE.BufferGeometry[] = [], ivories: THREE.BufferGeometry[] = [], paints: THREE.BufferGeometry[] = [];
+    const paint = new THREE.MeshStandardMaterial({ color: room.wall, roughness: 0.58, vertexColors: true });
+    const fabric = new THREE.MeshStandardMaterial({ color: new THREE.Color(room.wall).multiplyScalar(0.92), roughness: 0.8, map: kit.cloth.map, roughnessMap: kit.cloth.rough, vertexColors: true, metalness: 0.12 });
+    own.push(paint, fabric);
+
+    this.walls(room, plan.panelTop, paints, ivories, golds, node, fabric);
+    yield;
+    this.windows(room, paints, ivories, node);
+    yield;
+    this.partition(room, i === plan.rooms.length - 1, paints, ivories, golds);
+    yield;
+    const flames = this.chandelier((room.x0 + room.x1) / 2, golds, ivories, kit.crystal, node);
+    node.add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flames, 3)), this.lustre));
+    this.sign(room.sign, node, own, inks);
+    yield;
+    for (const [list, m, lit] of [[paints, paint, true], [ivories, kit.ivory, false], [golds, kit.gold, false]] as const) {
+      add(list, m, true, lit);
+      yield;
+    }
+
+    // снимки с одной камеры дают одинаковые рамы: лепим раму один раз, остальные копируем
+    const moulds = new Map<string, THREE.BufferGeometry>();
+    const mine = plan.pictures.filter((p) => plan.rooms[p.hall] === room);
+    for (let from = 0; from < mine.length;) {
+      const gilt: THREE.BufferGeometry[] = [], woods: THREE.BufferGeometry[] = [], mounts: THREE.BufferGeometry[] = [], shades: THREE.BufferGeometry[] = [], lamps: THREE.BufferGeometry[] = [];
+      const start = mine[from].x;
+      for (; from < mine.length && mine[from].x < start + CHUNK; from++) {
+        const p = mine[from];
+        const ow = p.w - p.b * 2, oh = p.h - p.b * 2;
+        const at = (g: THREE.BufferGeometry, z = 0.03) => g.translate(p.x, p.y, BACK + z);
+        const pull = (name: string, s: Strip[], carved = false) => {
+          const key = `${name} ${ow.toFixed(3)} ${oh.toFixed(3)} ${p.b}`;
+          let g = moulds.get(key);
+          if (!g) moulds.set(key, g = sweep(rect(0, 0, ow, oh), true, scale(s, p.b, p.b * 0.85), carved ? { step: p.b * 0.3, depth: p.b * 0.24, cuts: light ? 2 : 4 } : undefined));
+          return at(g.clone());
+        };
+        let inset = 0;
+        if (p.ebony) {
+          gilt.push(pull('edge', EBONY.gold));
+          woods.push(pull('wood', EBONY.wood));
+          inset = 0.05;
+          mounts.push(at(new THREE.PlaneGeometry(ow, oh), 0.035));
+        } else gilt.push(pull('plain', GILT.plain), pull('carved', GILT.carved, true));
+        shades.push(at(new THREE.PlaneGeometry(p.w * 1.5, p.h * 1.5).translate(0.05, -0.13, 0), 0.012));
+        lamps.push(at(new THREE.PlaneGeometry(p.w * 2, p.h * 1.9).translate(0, p.h * 0.18, 0), 0.016));
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ow - inset * 2, oh - inset * 2), new THREE.ShaderMaterial({
+          vertexShader: photoVert, fragmentShader: photoFrag, toneMapped: false,
+          uniforms: { uMap: { value: null }, uReady: { value: 0 }, uLit: { value: 0 }, ...this.shared },
+        }));
+        mesh.position.set(p.x, p.y, BACK + 0.042);
+        node.add(mesh);
+        own.push(mesh.material);
+        photos.push(mesh);
+        yield;
+      }
+      add(gilt, kit.gold);
+      yield;
+      add(woods, kit.ebony);
+      add(mounts, kit.mount, false);
+      add(shades, kit.shadow, false);
+      add(lamps, this.glow, false);
+      yield;
+    }
+    for (const g of moulds.values()) g.dispose();
+    this.scene.add(node);
+    this.raised.set(i, { node, x0: room.x0, x1: room.x1, own, inks });
+    return photos;
+  }
+
+  /** Разбирает зал, от которого ушли далеко: память не растёт вместе с числом событий. */
+  raze(i: number) {
+    const r = this.raised.get(i);
+    if (!r) return;
+    this.raised.delete(i);
+    this.scene.remove(r.node);
+    r.node.traverse((o) => {
+      (o as THREE.Mesh).geometry?.dispose();
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+    });
+    r.own.forEach((x) => x.dispose());
   }
 
   /** Отражения в золоте и лаке: тёплая комната с рядом светлых окон. */
@@ -432,7 +483,7 @@ export class Palace {
   /** Тёмная прихожая и белые с золотом двери, за которыми начинается анфилада. */
   private buildVestibule(gold: THREE.Material, ivory: THREE.Material) {
     const node = new THREE.Group();
-    this.groups.push({ node, x0: -14, x1: 0 });
+    this.raised.set(-1, { node, x0: -14, x1: 0, own: [], inks: [] });
     this.scene.add(node);
     const paints: THREE.BufferGeometry[] = [], ivories: THREE.BufferGeometry[] = [], golds: THREE.BufferGeometry[] = [];
     this.opening(-WALL, -1, ivories, golds, paints);
@@ -514,10 +565,10 @@ export class Palace {
     return flames;
   }
 
-  private sign(s: Sign, node: THREE.Group, gold: THREE.MeshStandardMaterial) {
+  private sign(s: Sign, node: THREE.Group, own: Raised['own'], inks: Raised['inks']) {
     const t = lettering(s.title, s.note, s.w - 0.1, s.big);
     const gap = 0.16, all = t.title.h + gap + t.note.h;
-    const leaf = gold.clone();
+    const leaf = this.kit.gold.clone();
     Object.assign(leaf, { alphaMap: t.title.map, transparent: true, roughness: 0.42, color: new THREE.Color('#ecc983'), envMapIntensity: 1.5, depthWrite: false });
     const ink = new THREE.MeshBasicMaterial({ color: '#efe6d3', alphaMap: t.note.map, transparent: true, depthWrite: false, toneMapped: false });
     const a = new THREE.Mesh(new THREE.PlaneGeometry(t.title.w, t.title.h), leaf);
@@ -525,10 +576,10 @@ export class Palace {
     const b = new THREE.Mesh(new THREE.PlaneGeometry(t.note.w, t.note.h), ink);
     b.position.set(s.x, s.y - all / 2 + t.note.h / 2, BACK + 0.02);
     node.add(a, b);
-    this.inks.push(ink);
+    inks.push(ink);
+    own.push(leaf, ink, t.title.map, t.note.map);
   }
   private cast = '';
-  private inks: THREE.MeshBasicMaterial[] = [];
 
   private motes() {
     const n = this.light ? 90 : 220, p = new Float32Array(n * 3);
@@ -579,7 +630,8 @@ export class Palace {
     // вдоль анфилады лучи накладываются друг на друга, поэтому каждый слабее
     this.shafts.opacity = (0.05 * day + 0.006) * (1 - 0.9 * along);
     this.lustre.opacity = day;
-    for (const i of this.inks) i.opacity = 0.12 + 0.88 * day;
+    for (const r of this.raised.values()) for (const ink of r.inks) ink.opacity = 0.12 + 0.88 * day;
+    this.haze.material.color.setRGB(0.62 * day + 0.01, 0.54 * day + 0.01, 0.42 * day + 0.015);
     const wave = 1 + Math.sin(time * 11) * 0.05 + Math.sin(time * 17.3) * 0.04 + Math.sin(time * 5.1) * 0.05;
     this.candle.position.copy(this.shared.uCandle.value);
     this.candle.intensity = 7.5 * night * wave;
@@ -590,8 +642,14 @@ export class Palace {
     this.dust.material.uniforms.uTime.value = time;
     this.dust.material.uniforms.uX.value = x;
     this.dust.material.uniforms.uAlpha.value = day;
-    for (const g of this.groups) g.node.visible = g.x1 > x - reach && g.x0 < x + (along > 0 ? 85 : reach); // сквозь арки видно далеко
-    const state = `${at} ${this.leaves[0].rotation.y} ${this.groups.map((g) => +g.node.visible)}`;
+    let edge = -1;
+    for (const [i, g] of this.raised) {
+      g.node.visible = g.x1 > x - reach && g.x0 < x + (along > 0 ? 85 : reach);
+      edge = Math.max(edge, i);
+    }
+    this.haze.visible = edge >= 0 && edge < this.plan.rooms.length - 1;
+    if (this.haze.visible) this.haze.position.x = this.plan.rooms[edge].x1 + WALL; // сквозь арки видно далеко
+    const state = `${at} ${this.leaves[0].rotation.y} ${[...this.raised].filter(([, g]) => g.node.visible).map(([i]) => i)}`;
     const changed = state !== this.cast;
     this.cast = state;
     return changed;

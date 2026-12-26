@@ -9,6 +9,8 @@ export const COMMON = 'common';
 export const media = (file: string) => `${import.meta.env.BASE_URL}media/${file}`;
 
 export async function loadManifest(): Promise<Manifest> {
+  const ready = document.querySelector('#manifest')?.textContent; // вписан в страницу при сборке
+  if (ready) return JSON.parse(ready);
   const r = await fetch(media('manifest.json'), { cache: 'no-cache' });
   if (!r.ok) throw new Error(`manifest ${r.status}`);
   return r.json();

@@ -1,24 +1,12 @@
-import '@fontsource/forum/400.css';
-import '@fontsource-variable/ysabeau/index.css';
 import './style.css';
 import { type Hall, type Manifest, calm, el, loadManifest, makeHalls } from './data';
-import { Gallery } from './gallery';
+import type { Gallery } from './gallery';
 import { Pages, icon } from './pages';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const home = $('#home');
 const intro = $('#intro');
 const box = $<HTMLDialogElement>('#box');
-
-/** Без WebGL галереи не будет, но альбомы работают. */
-function makeGallery(halls: Hall[], unique: number): Gallery | null {
-  try {
-    return new Gallery($<HTMLCanvasElement>('#scene'), halls, unique);
-  } catch (err) {
-    console.warn('Трёхмерная галерея недоступна', err);
-    return null;
-  }
-}
 
 async function boot() {
   let m: Manifest;
@@ -34,29 +22,44 @@ async function boot() {
 
   const halls = makeHalls(m);
   const unique = new Set(halls.flatMap((h) => h.photos.map((p) => p.s))).size;
-  // надписи на стенах рисуются шрифтами сайта, поэтому сначала ждём их
-  const fonts = ['400 40px Forum', '500 20px "Ysabeau Variable"'].map((f) => document.fonts.load(f, 'Aa Яя'));
-  await Promise.race([Promise.allSettled(fonts), new Promise((r) => setTimeout(r, 3000))]);
-  const gallery = makeGallery(halls, unique);
-  const pages = new Pages(halls, gallery);
-  if (gallery) controls(gallery, halls);
-  else document.body.classList.add('flat');
+  let gallery: Gallery | null = null;
+  let flat = !('WebGL2RenderingContext' in window); // без WebGL галереи не будет, но альбомы работают
+  let making: Promise<void> | null = null;
+  const pages = new Pages(halls, !flat);
+  document.body.classList.toggle('flat', flat);
+
+  /** Трёхмерная часть нужна только на стене: альбомы открываются, не дожидаясь её. */
+  const build = async () => {
+    // надписи на стенах рисуются шрифтами сайта, поэтому ждём и их
+    const text = `AITUSA Memories Галерея, 0123456789. ${halls.map((h) => h.title).join(' ')}`;
+    const fonts = ['400 40px Forum', '500 20px "Ysabeau Variable"'].map((f) => document.fonts.load(f, text));
+    const [{ Gallery }] = await Promise.all([
+      import('./gallery'),
+      Promise.race([Promise.allSettled(fonts), new Promise((r) => setTimeout(r, 2500))]),
+    ]);
+    try {
+      gallery = new Gallery($<HTMLCanvasElement>('#scene'), halls, unique);
+      controls(gallery, halls);
+      pages.gallery = gallery;
+      await gallery.prepare();
+    } catch (err) {
+      console.warn('Трёхмерная галерея недоступна', err);
+      gallery = null;
+      flat = true;
+      document.body.classList.add('flat');
+    }
+  };
 
   // ---------- адреса ----------
 
   let entered = false;
+  let ready = false;
   let timer = 0;
   const route = () => {
     let [, page, id, n] = location.hash.split('/');
-    if (!gallery && (!page || page === 'h')) {
+    if (flat && (!page || page === 'h')) {
       history.replaceState(null, '', page ? `#/e/${id}${n ? `/${n}` : ''}` : '#/halls');
       [, page, id, n] = location.hash.split('/');
-    }
-    // по ссылке на зал или снимок ведём сразу к нему, без дверей
-    if (gallery && !entered && page === 'h') {
-      entered = true;
-      intro.remove();
-      gallery.enter(true);
     }
     const covered = pages.route();
     for (const a of document.querySelectorAll<HTMLElement>('#top [data-page]')) {
@@ -70,36 +73,45 @@ async function boot() {
       timer = window.setTimeout(() => gallery?.pause(), 950);
       return;
     }
-    if (!gallery) return;
+    if (!ready || !gallery) {
+      making ??= build().then(() => { ready = true; route(); });
+      return;
+    }
+    const hall = page === 'h' ? halls.findIndex((h) => h.id === id) : -1;
     if (!entered) {
       entered = true;
-      void enter(gallery);
+      void enter(gallery, hall >= 0);
+      if (hall >= 0 && n) gallery.follow(id, Number(n) - 1);
     } else gallery.wake();
-    const hall = page === 'h' && !n ? halls.findIndex((h) => h.id === id) : -1;
-    if (hall >= 0) gallery.goHall(hall);
+    if (hall >= 0 && !n) gallery.goHall(hall);
   };
   addEventListener('hashchange', route);
   route();
 }
 
-/** Двери распахиваются один раз, при первом входе. */
-async function enter(gallery: Gallery) {
-  if (calm.matches) {
-    gallery.enter(true);
-    intro.remove();
-    return;
+/**
+ * Двери распахиваются один раз за посещение. По ссылке на зал или снимок ведём сразу к нему,
+ * а при повторной загрузке сразу к стене.
+ */
+async function enter(gallery: Gallery, direct: boolean) {
+  const again = !!sessionStorage.getItem('entered');
+  sessionStorage.setItem('entered', '1');
+  const still = direct || again || calm.matches;
+  if (still) gallery.enter(true);
+  $('#scene').classList.add('ready');
+  if (!still) {
+    // название успевают прочитать, но если загрузка шла долго, лишнего не ждём
+    await new Promise((r) => setTimeout(r, Math.max(300, 1300 - performance.now())));
+    gallery.enter(false);
   }
-  gallery.wake();
-  await gallery.prepare();
-  await new Promise((r) => setTimeout(r, 900)); // название на дверях успевают прочитать
   intro.classList.add('gone');
-  gallery.enter(false);
-  setTimeout(() => intro.remove(), 1800);
+  setTimeout(() => intro.remove(), 1000);
 }
 
 function controls(gallery: Gallery, halls: Hall[]) {
   // ---------- залы на полосе прогресса ----------
   const rooms = $('#rooms');
+  rooms.classList.toggle('many', halls.length > 6);
   const parts = halls.map((h, i) => {
     const b = el('button', { type: 'button' }, el('i'), el('span', { textContent: h.title }));
     b.addEventListener('click', () => gallery.goHall(i));
