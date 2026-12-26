@@ -112,8 +112,11 @@ function controls(gallery: Gallery, halls: Hall[]) {
   // ---------- залы на полосе прогресса ----------
   const rooms = $('#rooms');
   rooms.classList.toggle('many', halls.length > 6);
+  rooms.classList.toggle('dated', new Set(halls.map((h) => h.year).filter(Boolean)).size > 1);
   const parts = halls.map((h, i) => {
-    const b = el('button', { type: 'button' }, el('i'), el('span', { textContent: h.title }));
+    const b = el('button', { type: 'button' }, el('i'), el('span', { textContent: h.label }));
+    // год стоит над первым залом этого года: нажатие ведёт в его начало
+    if (h.year && h.year !== halls[i - 1]?.year && rooms.classList.contains('dated')) b.prepend(el('b', { textContent: h.year, ariaHidden: 'true' }));
     b.addEventListener('click', () => gallery.goHall(i));
     rooms.append(b);
     return b;
@@ -131,7 +134,7 @@ function controls(gallery: Gallery, halls: Hall[]) {
   // клавиатура и скринридеры ходят по обычным ссылкам, галерея следует за ними
   const list = $('#list');
   halls.forEach((h, hi) => h.photos.forEach((_, i) => {
-    const a = el('a', { href: `#/h/${h.id}/${i + 1}`, textContent: `${h.title}, фото ${i + 1}` });
+    const a = el('a', { href: `#/h/${h.id}/${i + 1}`, textContent: `${h.label}, фото ${i + 1}` });
     a.addEventListener('focus', () => { if (a.matches(':focus-visible')) gallery.show(hi, i); });
     list.append(el('li', {}, a));
   }));

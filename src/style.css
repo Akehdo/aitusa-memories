@@ -82,6 +82,10 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 #rooms.many [aria-current] span { opacity: 1; }
 #rooms.many:has(button:hover) [aria-current]:not(:hover) span { opacity: 0; }
 #rooms.many button:hover span { opacity: 1; }
+/* годы над полосой залов */
+#rooms.dated button { position: relative; padding-top: 32px; }
+#rooms.dated.many button { position: static; }
+#rooms b { display: block; height: 0; font-weight: 400; font-size: 15px; line-height: 1; translate: 0 -22px; white-space: nowrap; }
 .actions { display: flex; gap: 26px; }
 #now {
   position: absolute; z-index: 1; bottom: 98px; left: 0; right: 0; padding: 0 var(--side);
@@ -113,9 +117,19 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 }
 #halls { --ground: #171a16; }
 .sheet h2 { font-size: clamp(46px, 8.4vw, 128px); line-height: .96; text-wrap: balance; }
-#halls h2 { text-align: center; font-size: clamp(42px, 5.4vw, 80px); }
+#halls h2 { font-size: clamp(42px, 5.4vw, 80px); }
+.halls-head, .year { max-width: 1500px; margin: 0 auto; display: grid; grid-template-columns: minmax(180px, 26%) minmax(0, 1fr); column-gap: clamp(28px, 4vw, 70px); }
+.halls-head { grid-template-columns: 1fr minmax(0, 1fr); align-items: end; }
+/* общий зал: широкий парадный портал */
+.halls-head .arch { aspect-ratio: 2; }
+.year { margin-top: clamp(56px, 10vh, 120px); padding-top: clamp(24px, 4vh, 40px); border-top: 1px solid var(--hair); scroll-margin-top: 72px; }
+.year-name { position: sticky; top: -20px; align-self: start; }
+.year h3 { font-size: clamp(52px, 7vw, 108px); line-height: .9; font-variant-numeric: lining-nums; }
+.years { display: flex; flex-wrap: wrap; gap: 0 26px; margin-top: 18px; }
+.years > * { display: inline-flex; align-items: center; min-height: 44px; color: var(--dim); text-decoration: underline 1px transparent; text-underline-offset: 7px; transition: color .3s, text-decoration-color .3s; }
+.years > :hover, .years [aria-current] { color: var(--ivory); text-decoration-color: var(--gold); }
 
-.doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 330px)); justify-content: center; gap: clamp(44px, 5vw, 84px); margin-top: clamp(36px, 6vh, 72px); }
+.doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: clamp(36px, 4vw, 64px); }
 .door { display: block; text-align: center; }
 .arch { display: block; aspect-ratio: 3 / 4.3; padding: 9px 9px 0; border: 1px solid color-mix(in oklab, var(--gold) 55%, transparent); border-bottom-color: var(--gold); border-radius: 50vw 50vw 0 0; transition: border-color .6s; }
 .arch > span { display: block; height: 100%; overflow: hidden; border-radius: inherit; background: var(--wall); }
@@ -188,12 +202,21 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   #rooms i { margin: 0; }
   #rooms span { position: absolute; left: 0; right: 0; bottom: 4px; opacity: 0; transition: opacity .5s; pointer-events: none; }
   #rooms [aria-current] span { opacity: 1; }
+  #rooms b { display: none; }
+  #rooms.dated button { padding-top: 20px; }
+  .halls-head, .year { grid-template-columns: minmax(0, 1fr); row-gap: 34px; }
+  .year .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 34px 18px; }
+  .year .door strong { margin-top: 14px; font-size: 23px; }
+  .year .note { font-size: 15px; }
+  .year-name { position: static; display: flex; align-items: baseline; gap: 16px; }
   .row-2, .row-3 { flex-wrap: wrap; }
   .row-3 .cell:first-child { flex-basis: 100%; }
   .row { gap: 12px; }
 }
 @media (max-height: 460px) {
   #now { bottom: 66px; }
+  #rooms b { display: none; }
+  #rooms.dated button { padding-top: 14px; }
   #home::after { height: 110px; }
   .film img { height: 34px; }
 }

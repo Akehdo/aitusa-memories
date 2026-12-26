@@ -29,6 +29,10 @@ function makeEvent({ id, date, title, source, files }) {
   return { id, date, source, title: e.title, hidden: e.hidden, files: files.filter((f) => !e.exclude?.includes(f.name)) };
 }
 
+/** Мероприятие повторяется каждый год: берём название, которое ему уже дали в прошлый раз. */
+const lastTitle = (slugName) =>
+  edits[Object.keys(edits).filter((id) => id.slice(11) === slugName && !/^\d+$/.test(slugName)).sort().at(-1)]?.title;
+
 const plain = (t) => (Array.isArray(t) ? t.map((x) => (typeof x === 'string' ? x : x.text)).join('') : t || '');
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
@@ -68,7 +72,7 @@ async function fromFolders() {
     }
     const id = `${date}-${slug(m[1])}`;
     const files = await imagesIn(path.join(root, name), id);
-    events.push(makeEvent({ id, date, source: 'folder', title: capital(m[1].normalize('NFC').replace(/[-_]+/g, ' ')), files }));
+    events.push(makeEvent({ id, date, source: 'folder', title: lastTitle(slug(m[1])) ?? capital(m[1].normalize('NFC').replace(/[-_]+/g, ' ')), files }));
   }
   return events;
 }

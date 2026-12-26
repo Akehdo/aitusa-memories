@@ -123,6 +123,11 @@ export class Gallery {
 
   private build() {
     const at = this.plan && this.opened ? (this.pose.x - this.first) / (this.plan.end - this.first) : 0;
+    // после поворота экрана зритель остаётся у того же снимка или у той же вывески
+    const room = this.plan && this.opened ? this.roomAt(this.pose.x) : -1;
+    const stops = () => (this.halls[room] ? [this.plan.rooms[room].sign.x, ...this.plan.pictures.filter((p) => p.hall === room).map((p) => p.x)] : []);
+    const off = stops().map((x) => Math.abs(x - this.pose.x));
+    const stop = off.indexOf(Math.min(...off));
     this.stopTour();
     this.flight = null;
     if (this.palace) this.dispose();
@@ -135,7 +140,7 @@ export class Gallery {
     this.pictures = this.plan.pictures.map((p) => ({ ...p, mesh: null, state: 'idle', big: false }));
     this.crew = null;
     this.palace.doors(this.door);
-    if (this.opened) this.pose.x = lerp(this.first, this.plan.end, at);
+    if (this.opened) this.pose.x = stops()[stop] ?? lerp(this.first, this.plan.end, at);
     this.active = -1;
     this.finish(this.roomAt(this.pose.x));
     this.stock(Math.max(this.pose.x, this.first));
@@ -416,7 +421,7 @@ export class Gallery {
       if (!p) { this.stopTour(); this.goHall(-1); return; }
       const h = this.halls[p.hall];
       void this.load(p, true);
-      this.onTour(`${h.title}, фото ${p.index + 1} из ${h.photos.length}`);
+      this.onTour(`${h.label}, фото ${p.index + 1} из ${h.photos.length}`);
       // подходим так, чтобы картина заняла две трети кадра
       const d = clamp(Math.max(p.h / (this.view.h * 0.74), p.w / (this.view.w * 0.9)) * this.view.dist, 1.9, this.view.dist);
       const drop = (this.view.h * d) / this.view.dist * 0.03;

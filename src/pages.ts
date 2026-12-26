@@ -1,4 +1,4 @@
-import { COMMON, type Hall, type Photo, about, calm, el, longDate, media } from './data';
+import { COMMON, type Hall, type Photo, about, calm, count, el, kin, longDate, media, whenShort } from './data';
 import type { Frame, Gallery } from './gallery';
 
 const go = (hash: string) => { location.hash = hash; };
@@ -114,7 +114,7 @@ export class Pages {
     const i = Number(n) - 1;
     if (hall?.photos[i]) this.openBox(hall, i, page === 'h');
     else this.closeBox();
-    document.title = hall ? `${hall.title} · AITUSA Memories` : 'AITUSA Memories';
+    document.title = hall ? `${hall.label} · AITUSA Memories` : 'AITUSA Memories';
     return list || !!album;
   }
 
@@ -164,25 +164,50 @@ export class Pages {
   }
 
   private buildIndex() {
-    this.index.append(
-      el('h2', { textContent: 'Все залы' }),
-      el('div', { className: 'doors' }, ...this.halls.map((h) => this.door(h))));
+    const years = [...new Set(this.halls.map((h) => h.year).filter(Boolean))];
+    const parts = years.map((y) => {
+      const list = this.halls.filter((h) => h.year === y);
+      return el('section', { className: 'year', ariaLabel: `${y} год` },
+        el('div', { className: 'year-name' }, el('h3', { textContent: y }), el('p', { className: 'note', textContent: count(list.length, 'событие', 'события', 'событий') })),
+        el('div', { className: 'doors' }, ...list.map((h) => this.door(h))));
+    });
+    const title = el('div', {}, el('h2', { textContent: 'Все залы' }));
+    if (years.length > 1) {
+      title.append(el('nav', { className: 'years', ariaLabel: 'Годы' }, ...years.map((y, i) => {
+        const b = el('button', { type: 'button', textContent: y });
+        b.addEventListener('click', () => parts[i].scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth' }));
+        return b;
+      })));
+    }
+    const common = this.halls.find((h) => !h.date);
+    this.index.append(el('div', { className: 'halls-head' }, title, ...(common ? [this.door(common)] : [])), ...parts);
   }
 
   // ---------- альбом ----------
+
+  /** Переход к тому же мероприятию в другие годы. */
+  private otherYears(h: Hall): Node[] {
+    const all = kin(this.halls, h);
+    if (all.length < 2) return [];
+    return [el('nav', { className: 'years', ariaLabel: 'Это мероприятие по годам' }, ...all.map((x) => {
+      const a = el('a', { href: `#/e/${x.id}`, textContent: whenShort(x, all) });
+      if (x === h) a.ariaCurrent = 'page';
+      return a;
+    }))];
+  }
 
   private buildAlbum(h: Hall) {
     this.shown = h;
     this.watcher.disconnect();
     this.album.style.setProperty('--wall', h.wall);
-    this.album.setAttribute('aria-label', h.title);
+    this.album.setAttribute('aria-label', h.label);
 
     const grid = el('div', { className: 'grid' });
     let i = 0;
     for (const row of rows(h.photos)) {
       const line = el('div', { className: `row row-${row.length}` });
       for (const p of row) {
-        const img = el('img', { loading: i ? 'lazy' : 'eager', decoding: 'async', width: p.w, height: p.h, alt: `${h.title}, фото ${i + 1}` });
+        const img = el('img', { loading: i ? 'lazy' : 'eager', decoding: 'async', width: p.w, height: p.h, alt: `${h.label}, фото ${i + 1}` });
         img.sizes = row.length === 1 ? '(max-width: 700px) 100vw, 60vw' : `(max-width: 700px) 100vw, ${Math.round(80 / row.length)}vw`;
         img.srcset = `${media(p.s)} ${Math.round(SMALL * Math.min(1, p.w / p.h))}w, ${media(p.l)} ${p.w}w`;
         img.src = media(p.s);
@@ -195,7 +220,7 @@ export class Pages {
       grid.append(line);
     }
 
-    const parts: Node[] = [el('div', { className: 'album-head' }, el('h2', {}, ...words(h.title)), this.facts(h)), grid];
+    const parts: Node[] = [el('div', { className: 'album-head' }, el('h2', {}, ...words(h.title)), this.facts(h), ...this.otherYears(h)), grid];
     const next = this.halls[(this.halls.indexOf(h) + 1) % this.halls.length];
     if (next !== h) parts.push(el('div', { className: 'next' }, el('h3', { textContent: 'Следующий зал' }), this.door(next)));
     this.album.replaceChildren(...parts);
@@ -207,7 +232,7 @@ export class Pages {
     share.addEventListener('click', async () => {
       const url = `${location.href.split('#')[0]}#/e/${h.id}`;
       try {
-        if (navigator.share) { await navigator.share({ title: h.title, url }); return; }
+        if (navigator.share) { await navigator.share({ title: h.label, url }); return; }
         await navigator.clipboard.writeText(url);
         share.textContent = 'Ссылка скопирована';
       } catch (err) {
@@ -286,7 +311,7 @@ export class Pages {
     this.back.replaceChildren(
       el('p', { className: 'back-title', textContent: from.title }),
       el('p', { textContent: from.date ? longDate(from.date) : '' }),
-      el('p', { className: 'imprint', textContent: `AITUSA Memories. ${h.title}, снимок ${i + 1} из ${h.photos.length}` }));
+      el('p', { className: 'imprint', textContent: `AITUSA Memories. ${h.label}, снимок ${i + 1} из ${h.photos.length}` }));
   }
 
   private move(by: number) {
@@ -323,7 +348,7 @@ export class Pages {
     this.card.style.setProperty('--r', String(p.w / p.h));
     this.img.style.backgroundImage = `url("${media(p.s)}")`; // пока грузится большое, видно маленькое
     this.img.src = media(p.l);
-    this.img.alt = `${e.title}, фото ${i + 1}`;
+    this.img.alt = `${e.label}, фото ${i + 1}`;
     this.counter.textContent = `${i + 1} из ${n}`;
     this.box.style.setProperty('--wall', e.wall);
     this.save.href = media(p.l);
