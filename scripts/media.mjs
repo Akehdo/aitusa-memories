@@ -50,7 +50,7 @@ export const readManifest = () =>
   readFile(path.join(OUT, 'manifest.json'), 'utf8').then(JSON.parse, () => ({ events: [] }));
 
 /**
- * @param {{id:string,title:string,date:string,source:string,files?:{name:string,src:string}[],photos?:object[],hue?:number}[]} events
+ * @param {{id:string,title:string,date:string,source:string,files?:{name:string,src:string,asShot?:boolean}[],photos?:object[],hue?:number}[]} events
  * У событий с photos снимки уже обработаны прошлым импортом, они переносятся как есть.
  * @param {{name:string,src:string}[]} commonFiles фото без события, они висят только в общем зале
  * @param {string[]} picks имена снимков событий, которые нужно повесить ещё и в общий зал
@@ -64,13 +64,14 @@ export async function buildMedia(events, commonFiles = [], picks = []) {
 
   const convert = async (files, bins) => {
     const photos = [];
-    for (const { name, src } of files) {
+    for (const { name, src, asShot } of files) {
       const s = `${name}-s.webp`;
       const l = `${name}-l.webp`;
       try {
+        // asShot: камера ошиблась с меткой поворота, берём кадр как есть.
         // rotate() применяет ориентацию из EXIF; сами метаданные (включая GPS) sharp не сохраняет
         if (!(await exists(path.join(OUT, l))))
-          await sharp(src).rotate().resize(LARGE, LARGE, { fit: 'inside', withoutEnlargement: true })
+          await (asShot ? sharp(src) : sharp(src).rotate()).resize(LARGE, LARGE, { fit: 'inside', withoutEnlargement: true })
             .webp({ quality: 82 }).toFile(path.join(OUT, l));
         if (!(await exists(path.join(OUT, s))))
           await sharp(path.join(OUT, l)).resize(SMALL, SMALL, { fit: 'inside', withoutEnlargement: true })

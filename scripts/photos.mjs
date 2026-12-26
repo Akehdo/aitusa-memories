@@ -26,7 +26,7 @@ const edits = JSON.parse(await readFile(editsPath, 'utf8').catch((e) => {
 
 function makeEvent({ id, date, title, source, files }) {
   const e = (edits[id] ??= { title, hidden: false, exclude: [] });
-  return { id, date, source, title: e.title, hidden: e.hidden, files: files.filter((f) => !e.exclude?.includes(f.name)) };
+  return { id, date, source, title: e.title, hidden: e.hidden, files: files.filter((f) => !e.exclude?.includes(f.name)).map((f) => ({ ...f, asShot: e.asShot?.includes(f.name) })) };
 }
 
 /** Мероприятие повторяется каждый год: берём название, которое ему уже дали в прошлый раз. */
