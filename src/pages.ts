@@ -1,8 +1,10 @@
-import { type Hall, about, calm, el, longDate, media } from './data';
-import type { Gallery } from './gallery';
+import { COMMON, type Hall, about, calm, el, longDate, media } from './data';
+import type { Frame, Gallery } from './gallery';
 
 const go = (hash: string) => { location.hash = hash; };
-const IRIS = 'cubic-bezier(.6,0,.2,1)';
+const SLOW = 'cubic-bezier(.65,0,.15,1)';
+// страницы открываются аркой, как проход в соседний зал
+const ARCH = 'inset(24% 36% 0% 36% round 50vw 50vw 0 0)', FULL = 'inset(0% 0% 0% 0% round 0 0 0 0)';
 const OUT = 'cubic-bezier(.2,.9,.2,1)';
 const SMALL = 720; // длинная сторона миниатюры, как в scripts/media.mjs
 const RHYTHM = [1, 2, 3, 2, 1, 3, 2, 3]; // сколько снимков в ряду: крупный план чередуется с мелкими
@@ -51,13 +53,14 @@ function words(text: string): Node[] {
 }
 
 export class Pages {
+  private header = document.querySelector<HTMLElement>('#top')!;
   private index = document.querySelector<HTMLElement>('#halls')!;
   private album = document.querySelector<HTMLElement>('#album')!;
   private box = document.querySelector<HTMLDialogElement>('#box')!;
   private img = el('img', { className: 'shot', draggable: false });
   private back = el('div', { className: 'back' });
   private card = el('div', { className: 'card' }, el('div', { className: 'turn' },
-    el('div', { className: 'front' }, this.img, el('i', { className: 'gilt' })), this.back));
+    el('div', { className: 'front' }, this.img), this.back));
   private counter = el('p', { className: 'box-count' });
   private film = el('div', { className: 'film' });
   private save = el('a', { className: 'btn' }, icon('save'), el('span', { textContent: 'Скачать' }));
@@ -70,9 +73,8 @@ export class Pages {
   private current = -1;
   private closing = false;
   private watcher: IntersectionObserver;
-  private press = { x: innerWidth / 2, y: innerHeight / 2 };
 
-  constructor(private halls: Hall[], private gallery: Gallery) {
+  constructor(private halls: Hall[], private gallery: Gallery | null) {
     this.byId = new Map(halls.map((h) => [h.id, h]));
     this.watcher = new IntersectionObserver((list) => {
       let i = 0;
@@ -83,10 +85,18 @@ export class Pages {
         this.watcher.unobserve(e.target);
       }
     });
-    // страница открывается «диафрагмой» из точки, куда нажали
-    addEventListener('pointerdown', (e) => { this.press = { x: e.clientX, y: e.clientY }; }, true);
     this.buildIndex();
     this.bindBox();
+    // читают вниз: шапка уходит, потянули назад: возвращается
+    for (const page of [this.index, this.album]) {
+      let was = 0;
+      page.addEventListener('scroll', () => {
+        const y = page.scrollTop;
+        if (Math.abs(y - was) < 6) return;
+        this.header.classList.toggle('away', y > was && y > 80);
+        was = y;
+      }, { passive: true });
+    }
   }
 
   /** Показывает страницу по адресу. true, если она закрывает галерею. */
@@ -99,6 +109,7 @@ export class Pages {
     if (album && (this.shown !== album || this.album.hidden)) this.buildAlbum(album);
     this.toggle(this.index, list);
     this.toggle(this.album, !!album);
+    if (!n) this.header.classList.remove('away');
     const i = Number(n) - 1;
     if (hall?.photos[i]) this.openBox(hall, i, page === 'h');
     else this.closeBox();
@@ -110,50 +121,43 @@ export class Pages {
     const isOn = !node.hidden && !node.dataset.leaving;
     if (isOn === on) return;
     node.getAnimations().forEach((a) => a.cancel());
-    const at = `${this.press.x}px ${this.press.y}px`;
-    const shut = { clipPath: `circle(0px at ${at})` }, open = { clipPath: `circle(${Math.hypot(innerWidth, innerHeight)}px at ${at})` };
+    const shut = { clipPath: ARCH, opacity: 0 }, open = { clipPath: FULL, opacity: 1 };
     if (on) {
       delete node.dataset.leaving;
       node.hidden = false;
       node.inert = false;
       node.scrollTop = node === this.index ? this.indexScroll : 0;
       node.focus({ preventScroll: true });
-      if (!calm.matches) node.animate([shut, open], { duration: 900, easing: IRIS });
+      if (!calm.matches) node.animate([shut, open], { duration: 900, easing: SLOW });
       return;
     }
     if (node === this.index) this.indexScroll = node.scrollTop; // «назад» вернёт на то же место
     node.inert = true;
     if (calm.matches) { node.hidden = true; return; }
     node.dataset.leaving = '1';
-    node.animate([open, shut], { duration: 650, easing: IRIS, fill: 'forwards' })
+    node.animate([open, shut], { duration: 600, easing: SLOW, fill: 'forwards' })
       .finished.then(() => { node.hidden = true; delete node.dataset.leaving; }, () => {});
   }
 
   // ---------- все залы ----------
 
-  /** Двустворчатая дверь в зал: приоткрывается под курсором, на телефоне сама, когда до неё долистали. */
+  /** Вход в зал: арка, за которой виден снимок. */
   private door(h: Hall) {
-    const p = h.photos[Math.min(1, h.photos.length - 1)];
+    // на обложке общий снимок: такой уже отобран для общего зала
+    const best = this.byId.get(COMMON)?.photos.map((q) => q.s) ?? [];
+    const p = (h.date && h.photos.find((q) => best.includes(q.s))) || h.photos[Math.min(1, h.photos.length - 1)];
     const a = el('a', { className: 'door', href: `#/e/${h.id}` },
-      el('strong', { className: 'lintel', textContent: h.title }),
-      el('span', { className: 'jamb' },
-        el('img', { src: media(p.s), alt: '', loading: 'lazy', decoding: 'async' }),
-        el('i', { className: 'leaf l' }), el('i', { className: 'leaf r' })),
-      el('span', { className: 'door-note', textContent: about(h) }));
+      el('span', { className: 'arch' }, el('span', {}, el('img', { src: media(p.l), alt: '', loading: 'lazy', decoding: 'async' }))),
+      el('strong', { textContent: h.title }),
+      el('span', { className: 'note', textContent: about(h) }));
     a.style.setProperty('--wall', h.wall);
     return a;
   }
 
   private buildIndex() {
-    const doors = this.halls.map((h) => this.door(h));
     this.index.append(
       el('h2', { textContent: 'Все залы' }),
-      el('div', { className: 'doors' }, ...doors));
-    if (matchMedia('(hover: hover)').matches) return;
-    const ajar = new IntersectionObserver((list) => {
-      for (const e of list) e.target.classList.toggle('ajar', e.isIntersecting);
-    }, { root: this.index, rootMargin: '-28% 0px -28% 0px' });
-    doors.forEach((d) => ajar.observe(d));
+      el('div', { className: 'doors' }, ...this.halls.map((h) => this.door(h))));
   }
 
   // ---------- альбом ----------
@@ -175,7 +179,6 @@ export class Pages {
         img.src = media(p.s);
         const a = el('a', { className: 'cell', href: `#/e/${h.id}/${i + 1}` }, img);
         a.style.setProperty('--r', (p.w / p.h).toFixed(4));
-        a.style.setProperty('--lean', `${[-1.1, 0.8, -0.5, 1.2, -0.9, 0.6][i % 6]}deg`);
         line.append(a);
         this.watcher.observe(a);
         i++;
@@ -183,8 +186,7 @@ export class Pages {
       grid.append(line);
     }
 
-    const parts: Node[] = [el('div', { className: 'book' },
-      el('div', { className: 'album-head' }, el('h2', {}, ...words(h.title)), this.facts(h)), grid)];
+    const parts: Node[] = [el('div', { className: 'album-head' }, el('h2', {}, ...words(h.title)), this.facts(h)), grid];
     const next = this.halls[(this.halls.indexOf(h) + 1) % this.halls.length];
     if (next !== h) parts.push(el('div', { className: 'next' }, el('h3', { textContent: 'Следующий зал' }), this.door(next)));
     this.album.replaceChildren(...parts);
@@ -206,8 +208,10 @@ export class Pages {
       setTimeout(() => { share.textContent = 'Поделиться'; }, 2000);
     });
     share.ariaLive = 'polite';
-    const wall = el('a', { className: 'btn', href: `#/h/${h.id}`, textContent: 'Смотреть на стене' });
-    return el('div', { className: 'facts' }, el('p', { textContent: about(h) }), wall, share);
+    const facts = el('div', { className: 'facts' }, el('p', { textContent: about(h) }));
+    if (this.gallery) facts.append(el('a', { className: 'btn', href: `#/h/${h.id}`, textContent: 'Смотреть на стене' }));
+    facts.append(share);
+    return facts;
   }
 
   // ---------- просмотр фото ----------
@@ -271,9 +275,9 @@ export class Pages {
     // снимок из общего зала подписан событием, с которого он пришёл
     const from = this.halls.find((x) => x.date && x.photos.some((q) => q.s === p.s)) ?? h;
     this.back.replaceChildren(
-      el('p', { className: 'ink', textContent: from.title }),
-      el('p', { className: 'ink ink-small', textContent: from.date ? longDate(from.date) : '' }),
-      el('p', { className: 'imprint' }, el('b', { textContent: 'AITUSA Memories' }), `${h.title}, карточка ${i + 1} из ${h.photos.length}`));
+      el('p', { className: 'back-title', textContent: from.title }),
+      el('p', { textContent: from.date ? longDate(from.date) : '' }),
+      el('p', { className: 'imprint', textContent: `AITUSA Memories. ${h.title}, снимок ${i + 1} из ${h.photos.length}` }));
   }
 
   private move(by: number) {
@@ -290,7 +294,7 @@ export class Pages {
   }
 
   private thumb(i: number) {
-    return this.onWall ? this.gallery.thumb(this.viewed!.id, i) : this.album.querySelectorAll<HTMLElement>('.cell')[i];
+    return this.onWall ? null : this.album.querySelectorAll<HTMLElement>('.cell')[i];
   }
 
   private openBox(e: Hall, i: number, onWall: boolean) {
@@ -298,7 +302,7 @@ export class Pages {
     if (!fresh && this.current === i && this.viewed === e) return;
     this.viewed = e;
     this.onWall = onWall;
-    if (onWall) this.gallery.follow(e.id, i);
+    if (onWall) this.gallery?.follow(e.id, i);
     this.turn(false);
     this.inscribe(e, i);
     const was = this.current;
@@ -308,7 +312,6 @@ export class Pages {
     this.box.classList.remove('closing');
     const p = e.photos[i];
     this.card.style.setProperty('--r', String(p.w / p.h));
-    this.card.style.setProperty('--gilt', `var(--frame-${[0, 2, 1][i % 3]})`);
     this.img.style.backgroundImage = `url("${media(p.s)}")`; // пока грузится большое, видно маленькое
     this.img.src = media(p.l);
     this.img.alt = `${e.title}, фото ${i + 1}`;
@@ -321,11 +324,11 @@ export class Pages {
     this.markFilm(e, i, fresh);
     this.card.getAnimations().forEach((a) => a.cancel());
     if (calm.matches) return;
-    if (fresh) this.card.animate([this.fromThumb(i), { transform: 'none' }], { duration: 520, easing: OUT });
+    if (fresh) this.card.animate([this.fromThumb(i), { transform: 'none' }], { duration: 760, easing: OUT });
     else {
       const dir = (i - was + n) % n <= n / 2 ? 1 : -1;
-      this.card.animate([{ transform: `translateX(${dir * 45}vw) rotate(${dir * 5}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
-        { duration: 420, easing: OUT });
+      this.card.animate([{ transform: `translateX(${dir * 9}vw)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: 520, easing: OUT });
     }
   }
 
@@ -348,11 +351,11 @@ export class Pages {
     });
   }
 
-  /** Положение, из которого фото вырастает: его же миниатюра в сетке. */
+  /** Положение, из которого фото вырастает: его рама на стене или миниатюра в альбоме. */
   private fromThumb(i: number): Keyframe {
-    const a = this.thumb(i)?.getBoundingClientRect();
+    const a: Frame | null | undefined = this.onWall ? this.gallery?.frame(this.viewed!.id, i) : this.thumb(i)?.getBoundingClientRect();
     const b = this.card.getBoundingClientRect();
-    if (!a?.width || !b.width || a.bottom < 0 || a.top > innerHeight) return { transform: 'scale(.8)' };
+    if (!a?.width || !b.width || a.y + a.height < 0 || a.y > innerHeight) return { transform: 'scale(.8)' };
     const x = a.x + a.width / 2 - b.x - b.width / 2;
     const y = a.y + a.height / 2 - b.y - b.height / 2;
     return { transform: `translate(${x}px, ${y}px) scale(${a.width / b.width})` };
@@ -368,12 +371,12 @@ export class Pages {
       this.closing = false;
       this.box.classList.remove('closing');
       this.box.close();
-      (t?.closest('a') ?? t)?.focus({ preventScroll: true });
+      t?.focus({ preventScroll: true });
     };
     this.closing = true;
     if (calm.matches) return done();
     this.box.classList.add('closing');
-    this.card.animate([{ transform: 'none' }, this.fromThumb(this.current)], { duration: 320, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' })
+    this.card.animate([{ transform: 'none' }, this.fromThumb(this.current)], { duration: 460, easing: SLOW, fill: 'forwards' })
       .finished.then(done, () => {});
   }
 }

@@ -14,24 +14,14 @@ export async function loadManifest(): Promise<Manifest> {
   return r.json();
 }
 
-// музейные цвета стен: изумруд, прусская синь, баклажан. Общий зал всегда багровый
-const WALLS = [
-  { hue: 168, wall: 'oklch(0.37 0.066 168)' },
-  { hue: 250, wall: 'oklch(0.36 0.078 250)' },
-  { hue: 325, wall: 'oklch(0.35 0.088 325)' },
-];
-const gap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+// цвет зала закреплён за событием: считаем от самого старого, чтобы новые события его не меняли
+const WALLS = ['#3a1b2b', '#122a4c', '#3d3b1a', '#552c1e'];
 
-/** Залы по порядку обхода. Цвет стен ближе всего к цвету фото, но у соседей не повторяется. */
+/** Залы по порядку обхода: общий, затем события от новых к старым. */
 export function makeHalls(m: Manifest): Hall[] {
-  let prev = '';
-  const halls = m.events.map((e) => {
-    prev = WALLS.filter((w) => w.wall !== prev).sort((a, b) => gap(a.hue, e.hue) - gap(b.hue, e.hue))[0].wall;
-    return { id: e.id, title: e.title, date: e.date, wall: prev, photos: e.photos };
-  });
-  if (m.common?.length) {
-    halls.unshift({ id: COMMON, title: 'Общий зал', date: '', wall: 'oklch(0.37 0.125 22)', photos: m.common });
-  }
+  const n = m.events.length;
+  const halls = m.events.map((e, i) => ({ id: e.id, title: e.title, date: e.date, wall: WALLS[(n - 1 - i) % WALLS.length], photos: e.photos }));
+  if (m.common?.length) halls.unshift({ id: COMMON, title: 'Общий зал', date: '', wall: '#2e463a', photos: m.common });
   return halls;
 }
 

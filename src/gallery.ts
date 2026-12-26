@@ -1,254 +1,152 @@
-import { SCONCE } from './art';
-import { type Hall, type Photo, about, calm, count, el, media, shots } from './data';
+import * as THREE from 'three';
+import { type Hall, about, calm, count, media, shots } from './data';
+import { BACK, type Hung, Palace, type PhotoMaterial, type Plan, WALL, hang } from './palace';
 
-const EYE = 0.42; // высота глаз зрителя, доля высоты экрана
-const LENS = 1100; // perspective сцены, px
-const PIER = 84; // ширина простенка между залами
-const DEPTH = 150; // насколько простенок выступает к зрителю
-const TILE = 240; // шаг паркета
-const HOLD = 3400; // сколько экскурсия стоит у одной картины, мс
-const GLIDE_MAX = 5200; // предел скорости по инерции, px/с
+const EYE = 1.68; // высота глаз
+const TURN_IN = 3.1; // за сколько метров до арки взгляд поворачивается вперёд
+const TURN_OUT = 2.9; // и за сколько после неё возвращается к стене
+const START = -5.4; // откуда зритель идёт к дверям
+const HOLD = 3600; // сколько экскурсия стоит у одной картины, мс
+const NEAR = matchMedia('(pointer: coarse)').matches ? 15 : 24; // дальше этого снимки выгружаются из памяти
 
-interface Picture {
-  node: HTMLAnchorElement; img: HTMLImageElement; photo: Photo;
-  hall: number; index: number;
-  x: number; y: number; w: number; h: number; // центр на стене и размер вместе с рамой
-  lit: boolean; heft: number;
-}
-interface Room { hall: Hall | null; node: HTMLElement; from: number; to: number; sign: number; hung: boolean }
-interface Pose { x: number; y: number; z: number }
+/** Где стоит зритель: x вдоль залов, z от стены, y высота глаз, c высота центра кадра. */
+interface Pose { x: number; y: number; z: number; c: number }
+interface Picture extends Hung { mesh: THREE.Mesh<THREE.PlaneGeometry, PhotoMaterial>; state: 'idle' | 'loading' | 'ready'; big: boolean }
+export interface Frame { x: number; y: number; width: number; height: number }
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
+const smooth = (a: number, b: number, n: number) => { const t = clamp((n - a) / (b - a), 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); };
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
 export class Gallery {
   onHall: (index: number) => void = () => {};
   onProgress: (share: number) => void = () => {};
-  /** Подпись экскурсии; пустая строка, когда экскурсия закончилась. */
+  /** Подпись экскурсии; пустая строка, когда она закончилась. */
   onTour: (text: string) => void = () => {};
+  onMove: () => void = () => {};
+  /** Границы залов на полосе прогресса, доли от 0 до 1. */
+  marks: number[] = [];
 
+  private renderer: THREE.WebGLRenderer;
+  private camera = new THREE.PerspectiveCamera(46, 1, 0.1, 90);
+  private under = new THREE.PerspectiveCamera(46, 1, 0.1, 60); // смотрит из-под пола: отражение в паркете
+  private pool: THREE.WebGLRenderTarget;
+  private plan!: Plan;
+  private palace!: Palace;
+  private pictures: Picture[] = [];
+  private tall = false;
   private W = 0;
   private H = 0;
-  private hud = 0;
-  private total = 0;
-  private pictures: Picture[] = [];
-  private rooms: Room[] = [];
-  private pose: Pose = { x: 0, y: 0, z: 0 };
+  private view = { h: 4.4, w: 6, dist: 5, c: 1.72, z: 0 };
+  private pose: Pose = { x: START, y: EYE, z: 0, c: 1.72 };
   private target = 0;
   private glide = 0;
   private vel = 0;
-  private swing = [{ a: 0, v: 0, k: 22 }, { a: 0, v: 0, k: 31 }];
   private flight: { from: Pose; to: Pose; t: number; dur: number; done?: () => void } | null = null;
+  private door = 0;
+  private opened = false;
+  private entering = false;
+  private night = 0;
+  private wantNight = 0;
+  private pointer = new THREE.Vector2(0.15, 0);
+  private look = new THREE.Vector2();
   private dragging = false;
   private moved = false;
-  private raf = 0;
-  private last = 0;
-  private active = -1;
-  private open = false; // занавес раздвинут, можно включать лампы
   private touring = false;
   private timer = 0;
-  private night = false;
-  private light = { x: 0, y: 0, tx: 0, ty: 0 };
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private restAt = 0;
+  private active = -1;
+  private slow = 0;
+  private ratio: number;
+  private mirrored = true;
+  private ray = new THREE.Raycaster();
+  private loader = new THREE.TextureLoader();
+  private light = matchMedia('(pointer: coarse)').matches;
 
-  private cam = el('div', { className: 'cam' });
-  private track = el('div', { className: 'track' });
-  private floor = el('div', { className: 'floor' }, el('i', { className: 'planks' }), el('i', { className: 'gloss' }));
-  private planks = this.floor.firstElementChild as HTMLElement;
-  private gloss = this.floor.lastElementChild as HTMLElement;
-
-  constructor(private room: HTMLElement, private candle: HTMLElement, private halls: Hall[], private unique: number) {
-    this.cam.append(this.floor, this.track);
-    room.prepend(this.cam);
-    this.build();
-    let wait = 0;
-    new ResizeObserver(() => {
-      if (room.clientWidth === this.W && room.clientHeight === this.H) return;
-      clearTimeout(wait);
-      wait = window.setTimeout(() => this.build(), 120);
-    }).observe(room);
+  constructor(private canvas: HTMLCanvasElement, private halls: Hall[], private unique: number) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.ratio = Math.min(devicePixelRatio, this.light ? 1.75 : 2);
+    this.pool = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    this.resize();
+    new ResizeObserver(() => { this.resize(); this.wake(); }).observe(canvas);
     this.bind();
   }
 
-  // ---------- развеска ----------
+  // ---------- размер и развеска ----------
 
-  private build() {
-    const W = this.room.clientWidth, H = this.room.clientHeight;
-    if (!W || !H) return;
-    const at = this.total ? this.pose.x / this.total : 0;
-    this.stopTour();
-    this.flight = null;
+  private resize() {
+    const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
+    if (!W || !H || (W === this.W && H === this.H)) return;
     this.W = W;
     this.H = H;
-    const tall = W / H < 0.8;
-    const floorY = Math.round(H * 0.84);
-    const dado = Math.round(H * (tall ? 0.07 : 0.1));
-    const rail = Math.round(clamp(H * 0.115, 60, 112));
-    const top = rail + (H < 500 ? 18 : 34);
-    const area = floorY - dado - top - (H < 500 ? 10 : 24);
-    this.hud = H - floorY;
-    const css = this.room.style;
-    css.setProperty('--floor-y', `${floorY}px`);
-    css.setProperty('--dado', `${dado}px`);
-    css.setProperty('--rail', `${rail}px`);
-
-    this.pictures = [];
-    this.rooms = [];
-    this.track.replaceChildren();
-    const gapX = tall ? 34 : clamp(W * 0.045, 40, 72);
-    const maxW = W * (tall ? 0.82 : 0.6);
-    let x = 0;
-
-    this.halls.forEach((hall, hi) => {
-      const from = x;
-      const inner = el('div', { className: 'hall-in' });
-      const node = el('section', { className: 'hall', ariaLabel: hall.title }, inner);
-      node.style.setProperty('--wall', hall.wall);
-      x += PIER + gapX;
-
-      const place = (i: number, cx: number, cy: number, box: { w: number; h: number; b: number }, upper: boolean, nail = rail) => {
-        const p = this.frame(hall, hi, i, cx - from, cy, box, nail, upper);
-        p.x = cx;
-        inner.append(p.node);
-        this.pictures.push(p);
-      };
-      const fit = (i: number, h: number, w: number) => {
-        const p = hall.photos[i];
-        const r = p.w / p.h;
-        const b = Math.round(clamp(h * 0.085, 13, 38));
-        const ih = Math.min(h - b * 2, (w - b * 2) / r);
-        return { w: Math.round(ih * r) + b * 2, h: Math.round(ih) + b * 2, b };
-      };
-
-      // табличка зала прямо на стене; на телефоне под ней сразу висит первый снимок
-      let i = 0;
-      const signW = tall ? maxW : clamp(W * 0.4, 280, 640);
-      const sign = this.sign(hall, hi);
-      sign.style.left = `${x - from}px`;
-      sign.style.width = `${signW}px`;
-      sign.style.top = `${top}px`;
-      if (tall) {
-        // снимку достаётся место, которое осталось под текстом: названия бывают длинными
-        this.track.append(sign);
-        const text = sign.offsetHeight;
-        const box = fit(0, clamp(area - text - 46, area * 0.3, area * 0.58), maxW);
-        // свой гвоздь под табличкой, иначе проволока пойдёт прямо по тексту
-        place(0, x + signW / 2, top + area - box.h / 2, box, false, top + area - box.h - 30);
-        i = 1;
-      } else sign.style.height = `${area}px`;
-      inner.append(sign);
-      const signAt = x + signW / 2;
-      x += signW + gapX;
-
-      const small = area < 300;
-      const rhythm = small ? ['big'] : tall ? ['pair'] : ['big', 'pair', 'mid', 'pair', 'pair'];
-      for (let k = 0; i < hall.photos.length; k++) {
-        const kind = rhythm[k % rhythm.length];
-        if (kind === 'pair' && i + 1 < hall.photos.length) {
-          const lane = (area - 34) / 2;
-          const a = fit(i, lane, maxW), b = fit(i + 1, lane * (k % 2 ? 0.94 : 1), maxW);
-          const wide = Math.max(a.w, b.w);
-          const shift = Math.min(26, (wide - Math.min(a.w, b.w)) / 2 + 12) * (k % 2 ? 1 : -1);
-          place(i, x + wide / 2 + shift / 2, top + lane / 2, a, true);
-          place(i + 1, x + wide / 2 - shift / 2, top + area - lane / 2, b, false);
-          x += wide + gapX;
-          i += 2;
-        } else {
-          const box = fit(i, area * (kind === 'mid' ? 0.72 : tall ? 0.7 : 0.96), maxW);
-          place(i, x + box.w / 2, top + area * (kind === 'mid' ? 0.46 : 0.5), box, true);
-          x += box.w + gapX;
-          i++;
-        }
-      }
-      this.room3d(node, hall.wall, from, x, inner);
-      this.rooms.push({ hall, node: inner, from, to: x, sign: signAt, hung: true });
-    });
-
-    // последний простенок: пустая рама ждёт следующего события
-    const from = x;
-    const inner = el('div', { className: 'hall-in' });
-    const node = el('section', { className: 'hall', ariaLabel: 'Конец галереи' }, inner);
-    const endW = Math.min(tall ? W * 0.82 : 460, area * 1.1);
-    const back = el('button', { type: 'button', className: 'btn', textContent: 'Вернуться ко входу' });
-    back.addEventListener('click', () => this.goHall(0));
-    const blank = el('div', { className: 'blank' },
-      el('p', { textContent: 'Здесь повесим снимки со следующего события' }), back);
-    const bh = Math.min(area * 0.8, endW * 0.8);
-    blank.style.cssText = `left:${PIER + gapX}px;top:${top + (area - bh) / 2}px;width:${endW}px;height:${bh}px;--b:${Math.round(clamp(bh * 0.085, 13, 38))}px;--hang:${top + (area - bh) / 2 - rail}px`;
-    blank.prepend(el('i', { className: 'wire' }), el('i', { className: 'gilt' }));
-    inner.append(blank);
-    x += PIER + gapX + endW + gapX * 1.6;
-    this.room3d(node, this.halls.at(-1)!.wall, from, x, inner);
-    this.rooms.push({ hall: null, node: inner, from, to: x, sign: from + PIER + gapX + endW / 2, hung: true });
-
-    this.track.firstElementChild!.classList.add('first');
-    this.track.lastElementChild!.classList.add('last');
-    this.total = x;
-    // на телефоне начинаем напротив таблички, иначе её текст обрезан краем экрана
-    this.pose = { x: this.bound(at ? at * x : tall ? this.rooms[0].sign : 0), y: 0, z: 0 };
-    this.target = this.pose.x;
-    this.active = -1;
-    this.light.x = this.light.tx = W * 0.6;
-    this.light.y = this.light.ty = H * 0.45;
-    this.render();
-  }
-
-  /** Стена зала и простенок, который выступает к зрителю и показывает торец при проходе. */
-  private room3d(node: HTMLElement, wall: string, from: number, to: number, inner: HTMLElement) {
-    node.style.setProperty('--wall', wall);
-    node.style.left = `${from}px`;
-    node.style.width = `${to - from}px`;
-    const pier = el('div', { className: 'pier' }, el('i', { className: 'side l' }), el('i', { className: 'side r' }), el('i', { className: 'face' }));
-    const sconce = el('i', { className: 'sconce' });
-    sconce.innerHTML = SCONCE;
-    pier.lastElementChild!.append(sconce);
-    pier.style.setProperty('--pier', `${PIER}px`);
-    pier.style.setProperty('--depth', `${DEPTH}px`);
-    inner.append(pier, el('i', { className: 'rope' }));
-    node.prepend(el('div', { className: 'wall' }, el('i', { className: 'cornice' }), el('i', { className: 'rail' }), el('i', { className: 'dado' })));
-    this.track.append(node);
-  }
-
-  private sign(hall: Hall, hi: number) {
-    if (hi === 0) {
-      const events = this.halls.filter((h) => h.date).length;
-      const start = el('button', { type: 'button', className: 'btn btn-gold', textContent: 'Начать экскурсию' });
-      start.addEventListener('click', () => this.startTour());
-      return el('div', { className: 'sign sign-main' },
-        el('h1', { textContent: 'AITUSA Memories' }),
-        el('p', { textContent: `Галерея студенческого правительства: ${count(events, 'событие', 'события', 'событий')}, ${shots(this.unique)}. ${hall.date ? 'У каждого события свой зал.' : 'Здесь висят общие фотографии, дальше у каждого события свой зал.'}` }),
-        start);
+    const a = W / H;
+    const tall = a < 0.82;
+    // на телефоне держим ширину стены, на компьютере высоту
+    const v = tall ? { w: 2.72, h: clamp(2.72 / a, 4.2, 6.3), dist: 5.5, z: 0.5, c: 2.05 } : { h: Math.max(4.45, 3.6 / a), w: 0, dist: 5, z: 0, c: 1.86 };
+    v.w = v.h * a;
+    this.view = v;
+    this.camera.aspect = a;
+    this.camera.fov = (Math.atan(v.h / 2 / v.dist) * 360) / Math.PI;
+    this.renderer.setPixelRatio(this.ratio);
+    this.renderer.setSize(W, H, false);
+    const k = this.light ? 0.4 : 0.5;
+    this.pool.setSize(Math.round(W * k), Math.round(H * k));
+    if (!this.plan || tall !== this.tall) {
+      this.tall = tall;
+      this.build();
     }
-    return el('div', { className: 'sign' },
-      el('h2', { textContent: hall.title }),
-      el('p', { textContent: about(hall) }),
-      el('a', { className: 'btn', href: `#/e/${hall.id}`, textContent: 'Открыть альбом' }));
+    const p = this.pose;
+    p.z = v.z;
+    p.c = v.c;
+    p.x = this.opened ? this.bound(p.x) : p.x;
+    this.target = p.x;
+    this.marks = this.plan.rooms.slice(1, -1).map((r) => (r.x0 - WALL / 2 - this.first) / (this.plan.end - this.first));
   }
 
-  private frame(hall: Hall, hi: number, i: number, cx: number, cy: number, box: { w: number; h: number; b: number }, rail: number, upper: boolean): Picture {
-    const photo = hall.photos[i];
-    const img = el('img', { alt: '', draggable: false, decoding: 'async' });
-    const node = el('a', {
-      className: `frame ${upper ? 'upper' : ''}`, href: `#/h/${hall.id}/${i + 1}`, draggable: false,
-      ariaLabel: `${hall.title}, фото ${i + 1} из ${hall.photos.length}`,
-    }, el('i', { className: 'glow' }), el('i', { className: 'wire' }), el('span', { className: 'pic' }, img, el('i', { className: 'veil' })),
-      el('i', { className: 'gilt' }), el('i', { className: 'lamp' }));
-    const y = Math.round(cy - box.h / 2);
-    // одна рама на все снимки выглядела бы как шаблон: чередуем резную, ореховую и гладкую
-    const kind = [0, 2, 1, 0, 1, 2, 0][(i + hi * 2) % 7];
-    node.style.cssText = `left:${Math.round(cx - box.w / 2)}px;top:${y}px;width:${box.w}px;height:${box.h}px;--b:${box.b}px;--hang:${y - rail}px;--gilt:var(--frame-${kind})`;
-    return { node, img, photo, hall: hi, index: i, x: 0, y: cy, w: box.w, h: box.h, lit: false, heft: 0.75 + ((i * 7) % 5) * 0.12 };
+  private build() {
+    const at = this.plan && this.opened ? (this.pose.x - this.first) / (this.plan.end - this.first) : 0;
+    this.stopTour();
+    this.flight = null;
+    if (this.palace) this.dispose();
+    const events = this.halls.filter((h) => h.date).length;
+    this.plan = hang(this.halls, this.tall, {
+      title: 'AITUSA Memories',
+      note: `Галерея студенческого правительства. ${count(events, 'событие', 'события', 'событий')}, ${shots(this.unique)}`,
+    }, this.halls.map(about));
+    this.palace = new Palace(this.plan, this.renderer, this.light);
+    // меши созданы в порядке залов, а внутри зала в порядке развески
+    this.pictures = this.plan.pictures.map((p, i) => ({ ...p, mesh: this.palace.photos[i], state: 'idle', big: false }));
+    this.palace.doors(this.door);
+    if (this.opened) this.pose.x = lerp(this.first, this.plan.end, at);
+    this.active = -1;
   }
+
+  private dispose() {
+    this.palace.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      for (const x of m.material ? [m.material].flat() : []) x.dispose();
+    });
+    for (const p of this.pictures) this.unload(p);
+  }
+
+  private get first() { return this.plan.rooms[0].sign.x; }
+  private bound(x: number) { return clamp(x, this.first, this.plan.end); }
 
   // ---------- управление ----------
 
-  private bound(x: number) {
-    const half = this.W / 2;
-    return clamp(x, half, Math.max(half, this.total - half));
-  }
-
   private bind() {
-    const room = this.room;
-    room.addEventListener('wheel', (e) => {
+    const c = this.canvas;
+    c.addEventListener('wheel', (e) => {
       if (e.ctrlKey) return;
       e.preventDefault();
       const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -256,32 +154,30 @@ export class Gallery {
     }, { passive: false });
 
     let drag: { id: number; x: number; y: number; axis: 'x' | 'y' | null; speed: number; at: number } | null = null;
-    room.addEventListener('pointerdown', (e) => {
-      this.moved = false;
-      this.shine(e);
+    c.addEventListener('pointerdown', (e) => {
+      this.aim(e);
       if (drag || e.button) return;
-      if (Math.abs(this.glide) > 60) this.moved = true; // касание останавливает разбег, а не открывает снимок
+      this.moved = Math.abs(this.glide) > 80; // касание останавливает разбег, а не открывает снимок
       this.glide = 0;
-      this.target = this.flight ? this.target : this.pose.x;
+      if (!this.flight) this.target = this.pose.x;
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, speed: 0, at: e.timeStamp };
     });
-    room.addEventListener('pointermove', (e) => {
-      this.shine(e);
-      if (!drag || e.pointerId !== drag.id) return;
+    c.addEventListener('pointermove', (e) => {
+      this.aim(e);
+      if (!drag) { c.style.cursor = this.pick() ? 'pointer' : ''; return; }
+      if (e.pointerId !== drag.id) return;
       const dx = drag.x - e.clientX, dy = drag.y - e.clientY;
       if (!drag.axis) {
         if (Math.hypot(dx, dy) < 8) return;
-        // по галерее идут и свайпом вбок, и привычным свайпом вверх; ось выбираем один раз
+        // идут и свайпом вбок, и привычным свайпом вверх; ось выбираем один раз
         drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-        room.setPointerCapture(e.pointerId);
+        c.setPointerCapture(e.pointerId);
         this.dragging = this.moved = true;
       }
-      const step = drag.axis === 'x' ? dx : dy * 1.3;
+      const step = drag.axis === 'x' ? dx : dy * 1.2;
       const dt = Math.max(1, e.timeStamp - drag.at) / 1000;
       drag.speed += (step / dt - drag.speed) * Math.min(1, dt * 25);
-      drag.x = e.clientX;
-      drag.y = e.clientY;
-      drag.at = e.timeStamp;
+      Object.assign(drag, { x: e.clientX, y: e.clientY, at: e.timeStamp });
       this.push(step);
     });
     const release = (e: PointerEvent) => {
@@ -289,73 +185,126 @@ export class Gallery {
       const d = drag;
       drag = null;
       this.dragging = false;
-      if (d.axis && e.timeStamp - d.at < 90) this.glide = clamp(d.speed, -GLIDE_MAX, GLIDE_MAX);
+      if (d.axis && e.timeStamp - d.at < 90) this.glide = clamp(d.speed, -4200, 4200);
+      else if (!d.axis && !this.moved && e.type === 'pointerup' && this.opened) {
+        const p = this.pick();
+        if (p) location.hash = `/h/${this.halls[p.hall].id}/${p.index + 1}`;
+      }
       this.wake();
     };
-    room.addEventListener('pointerup', release);
-    room.addEventListener('pointercancel', release);
-    room.addEventListener('click', (e) => {
-      if (this.moved && e.detail) { e.preventDefault(); e.stopPropagation(); }
-      this.moved = false;
-    }, true);
-    // с клавиатуры: снимок в фокусе сам выезжает на середину
-    room.addEventListener('focusin', (e) => {
-      const t = e.target as HTMLElement;
-      if (!t.matches(':focus-visible')) return;
-      const p = this.pictures.find((q) => q.node === t);
-      if (p) this.flyTo({ x: p.x, y: 0, z: 0 });
-      else {
-        const r = this.rooms.find((q) => q.node.contains(t));
-        if (r) this.flyTo({ x: r.sign, y: 0, z: 0 });
-      }
-    });
+    c.addEventListener('pointerup', release);
+    c.addEventListener('pointercancel', release);
   }
 
-  private shine(e: PointerEvent) {
-    const r = this.room.getBoundingClientRect();
-    this.light.tx = e.clientX - r.left;
-    this.light.ty = e.clientY - r.top;
-    if (this.night) this.wake();
+  private aim(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+    this.wake();
   }
 
-  push(by: number) {
+  private pick(): Picture | null {
+    if (this.entering) return null;
+    this.ray.setFromCamera(this.pointer, this.camera);
+    // картина откликается вся, вместе с рамой
+    const { origin: o, direction: d } = this.ray.ray;
+    const t = (BACK + 0.05 - o.z) / d.z;
+    if (t < 0 || t > 14) return null;
+    const x = o.x + d.x * t, y = o.y + d.y * t;
+    return this.pictures.find((p) => Math.abs(x - p.x) < p.w / 2 && Math.abs(y - p.y) < p.h / 2) ?? null;
+  }
+
+  /** Сдвиг в пикселях экрана. В арках шаг длиннее, чтобы не застревать между залами. */
+  push(px: number) {
+    if (!this.opened) return;
+    this.settle();
     this.stopTour();
     if (this.flight) { this.flight = null; this.target = this.pose.x; }
     this.glide = 0;
-    this.target = this.bound(this.target + by);
+    this.advance(px);
+    this.onMove();
     this.wake();
   }
 
-  /** К соседней картине: стрелки на клавиатуре. */
+  private advance(px: number) {
+    const m = (px * this.view.w) / this.W;
+    this.target = this.bound(this.target + m * (1 + 0.9 * this.turn(this.target)));
+  }
+
   step(dir: 1 | -1) {
+    if (!this.opened) return;
+    this.settle();
     this.stopTour();
-    const here = this.flight ? this.flight.to.x : this.pose.x;
-    const xs = [...new Set([...this.pictures.map((p) => this.bound(p.x)), ...this.rooms.map((r) => this.bound(r.sign))])].sort((a, b) => a - b);
-    const next = dir > 0 ? xs.find((x) => x > here + 90) : xs.filter((x) => x < here - 90).at(-1);
-    if (next !== undefined) this.flyTo({ x: next, y: 0, z: 0 });
+    const here = this.target;
+    const xs = [...new Set([...this.pictures.map((p) => p.x), ...this.plan.rooms.map((r) => r.sign.x)])].map((x) => this.bound(x)).sort((a, b) => a - b);
+    const next = dir > 0 ? xs.find((x) => x > here + 0.3) : xs.filter((x) => x < here - 0.3).at(-1);
+    if (next !== undefined) this.flyTo({ x: next });
+    this.onMove();
   }
 
   goHall(i: number) {
+    this.settle();
     this.stopTour();
-    const r = this.rooms.at(i)!;
-    // зал показываем от входа: табличка слева, первые снимки сразу за ней
-    this.flyTo({ x: this.W / this.H < 0.8 ? r.sign : r.from + this.W / 2, y: 0, z: 0 });
+    this.flyTo({ x: this.plan.rooms.at(i)!.sign.x });
   }
 
-  private flyTo(to: Pose, done?: () => void, dur?: number) {
-    to = { ...to, x: to.z ? to.x : this.bound(to.x) };
+  /** Картина в фокусе с клавиатуры выходит на середину. */
+  show(hall: number, index: number) {
+    const p = this.pictures.find((q) => q.hall === hall && q.index === index);
+    if (!p || !this.opened) return;
+    this.settle();
+    this.stopTour();
+    this.flyTo({ x: p.x });
+  }
+
+  private flyTo(to: Partial<Pose>, done?: () => void, dur?: number) {
+    const end: Pose = { x: this.pose.x, y: EYE, z: this.view.z, c: this.view.c, ...to };
     this.glide = 0;
-    this.target = to.x;
+    this.target = end.x;
     if (calm.matches) {
-      this.pose = to;
+      this.pose = end;
       this.flight = null;
-      this.render();
+      this.wake();
       done?.();
       return;
     }
-    const far = Math.abs(to.x - this.pose.x);
-    this.flight = { from: { ...this.pose }, to, t: 0, dur: dur ?? 700 + Math.min(1700, far * 0.42), done };
+    const far = Math.abs(end.x - this.pose.x);
+    this.flight = { from: { ...this.pose }, to: end, t: 0, dur: dur ?? 900 + Math.min(3600, far * 130), done };
     this.wake();
+  }
+
+  // ---------- вход ----------
+
+  /** Ждём снимки у входа, чтобы за дверями сразу было на что смотреть. */
+  async prepare() {
+    const first = this.pictures.filter((p) => p.x < this.first + 9);
+    await Promise.race([Promise.all(first.map((p) => this.load(p))), new Promise((r) => setTimeout(r, 4000))]);
+  }
+
+  /** Двери распахиваются, зритель входит и поворачивается к первой стене. */
+  enter(still: boolean) {
+    this.opened = true;
+    if (still || calm.matches) {
+      this.door = 1;
+      this.palace.doors(1);
+      this.pose = { x: this.first, y: EYE, z: this.view.z, c: this.view.c };
+      this.target = this.first;
+      this.wake();
+      return;
+    }
+    this.entering = true;
+    this.pose.x = START;
+    this.flyTo({ x: this.first }, () => { this.entering = false; }, 6200);
+  }
+
+  /** Зритель начал листать, не дождавшись конца входа. */
+  private settle() {
+    if (!this.entering) return;
+    this.entering = false;
+    this.door = 1;
+    this.palace.doors(1);
+    this.pose.x = Math.max(this.pose.x, this.first - 3);
+    this.flight = null;
+    this.target = this.first;
   }
 
   // ---------- экскурсия ----------
@@ -363,28 +312,29 @@ export class Gallery {
   get isTouring() { return this.touring; }
 
   startTour() {
+    this.settle();
     this.stopTour();
-    if (!this.pictures.length) return;
     this.touring = true;
     const list = [...this.pictures].sort((a, b) => a.hall - b.hall || a.index - b.index);
-    // продолжаем с того места, где стоит зритель; из конца галереи начинаем сначала
-    const left = this.pose.x - this.W * 0.5;
-    let i = Math.max(0, list.findIndex((p) => p.x > left));
-    if (this.pose.x > this.total - this.W * 0.75) i = 0;
+    // продолжаем оттуда, где стоит зритель; из конца галереи начинаем сначала
+    let i = this.pose.x > this.plan.rooms.at(-1)!.x0 ? 0 : Math.max(0, list.findIndex((p) => p.x > this.pose.x - this.view.w * 0.3));
+    let first = true;
     const visit = () => {
       const p = list[i++];
       if (!p) { this.stopTour(); this.goHall(-1); return; }
-      const hall = this.halls[p.hall];
-      this.onTour(`${hall.title}, фото ${p.index + 1} из ${hall.photos.length}`);
-      const free = this.H - this.hud;
-      const s = clamp(Math.min((free * 0.84) / p.h, (this.W * 0.92) / p.w), 1, 1.5);
-      const eye = this.H * EYE;
-      this.flyTo({ x: p.x, y: (free * 0.53 - eye) / s - p.y + eye, z: LENS * (1 - 1 / s) }, () => {
-        this.timer = window.setTimeout(visit, HOLD);
-      }, i === 1 ? undefined : 1500);
+      const h = this.halls[p.hall];
+      void this.load(p, true);
+      this.onTour(`${h.title}, фото ${p.index + 1} из ${h.photos.length}`);
+      // подходим так, чтобы картина заняла две трети кадра
+      const d = clamp(Math.max(p.h / (this.view.h * 0.74), p.w / (this.view.w * 0.9)) * this.view.dist, 1.9, this.view.dist);
+      const drop = (this.view.h * d) / this.view.dist * 0.03;
+      this.flyTo({ x: p.x, y: lerp(EYE, p.y, 0.7), z: BACK + d, c: p.y - drop }, () => { this.timer = window.setTimeout(visit, HOLD); }, first ? undefined : this.flightTime(p.x));
+      first = false;
     };
     visit();
   }
+
+  private flightTime(x: number) { return 1500 + Math.min(3600, Math.max(0, Math.abs(x - this.pose.x) - 3) * 320); }
 
   stopTour() {
     if (!this.touring) return;
@@ -397,41 +347,84 @@ export class Gallery {
   }
 
   setNight(on: boolean) {
-    this.night = on;
+    this.wantNight = on ? 1 : 0;
+    if (calm.matches) this.night = this.wantNight;
     this.wake();
   }
 
   // ---------- связь с просмотром ----------
 
-  /** Снимок на стене, из которого вырастает большое фото. */
-  thumb(hall: string, i: number): HTMLElement | undefined {
-    return this.pictures.find((p) => this.halls[p.hall].id === hall && p.index === i)?.img;
+  /** Где на экране висит снимок: из этого места вырастает большое фото. */
+  frame(hall: string, i: number): Frame | null {
+    const p = this.pictures.find((q) => this.halls[q.hall].id === hall && q.index === i);
+    if (!p) return null;
+    const g = p.mesh.geometry.parameters;
+    const r = this.canvas.getBoundingClientRect();
+    const at = (sx: number, sy: number) => {
+      const v = new THREE.Vector3(p.mesh.position.x + (sx * g.width) / 2, p.mesh.position.y + (sy * g.height) / 2, p.mesh.position.z).project(this.camera);
+      return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height, v.z];
+    };
+    const [x, y, z] = at(-1, 1), [x2, y2, z2] = at(1, -1);
+    return z < 1 && z2 < 1 && x2 > x ? { x, y, width: x2 - x, height: y2 - y } : null;
   }
 
   /** Пока листают большое фото, галерея под ним переходит к тому же снимку. */
   follow(hall: string, i: number) {
     const p = this.pictures.find((q) => this.halls[q.hall].id === hall && q.index === i);
     if (!p) return;
+    this.settle();
     this.stopTour();
-    const off = p.x - this.pose.x;
-    if (Math.abs(off) < this.W / 2 - p.w / 2) return; // уже на виду, сдвигать незачем
+    if (Math.abs(p.x - this.pose.x) < (this.view.w - p.w) / 2 && this.turn(this.pose.x) < 0.05) return;
     this.flight = null;
     this.glide = 0;
-    this.pose = { x: this.bound(p.x), y: 0, z: 0 };
+    this.pose = { x: this.bound(p.x), y: EYE, z: this.view.z, c: this.view.c };
     this.target = this.pose.x;
-    this.render();
+    this.draw(0);
+  }
+
+  // ---------- снимки ----------
+
+  /** close: к картине подходят вплотную, нужен крупный файл. */
+  private async load(p: Picture, close = false) {
+    if (p.state === 'loading' || (p.state === 'ready' && (p.big || !close))) return;
+    const old = p.mesh.material.uniforms.uMap.value as THREE.Texture | null;
+    p.state = 'loading';
+    const photo = this.halls[p.hall].photos[p.index];
+    const big = close || (p.h / this.view.h) * this.H * this.ratio > 760;
+    try {
+      const t = await this.loader.loadAsync(media(big ? photo.l : photo.s));
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      p.mesh.material.uniforms.uMap.value = t;
+      old?.dispose();
+      p.big = big;
+      p.state = 'ready';
+      this.wake();
+    } catch {
+      if (old) p.state = 'ready';
+      // файл не загрузился: рама остаётся пустой
+    }
+  }
+
+  private unload(p: Picture) {
+    (p.mesh.material.uniforms.uMap.value as THREE.Texture | null)?.dispose();
+    p.mesh.material.uniforms.uMap.value = null;
+    p.mesh.material.uniforms.uReady.value = 0;
+    p.state = 'idle';
+    p.big = false;
   }
 
   // ---------- кадр ----------
 
-  /** Занавес открывается: зритель подходит к стене, лампы загораются по очереди. */
-  enter() {
-    this.open = true;
-    if (!calm.matches) {
-      this.pose.z = -340;
-      this.flyTo({ x: this.pose.x, y: 0, z: 0 }, undefined, 2400);
+  /** 0: смотрим на стену с картинами, 1: вперёд, сквозь арку. */
+  private turn(x: number) {
+    if (x < 0) return 1;
+    let w = 1 - smooth(0.6, Math.max(TURN_OUT, this.first - 0.2), x);
+    for (const r of this.plan.rooms.slice(1)) {
+      const d = x - (r.x0 - WALL / 2);
+      w = Math.max(w, d < 0 ? smooth(-TURN_IN, -0.7, d) : 1 - smooth(0.5, TURN_OUT, d));
     }
-    this.wake();
+    return w;
   }
 
   pause() {
@@ -440,110 +433,134 @@ export class Gallery {
     this.raf = 0;
   }
 
-  /** Кадры считаем, только пока что-то движется: стоящая галерея не тратит батарею. */
   wake() {
+    this.restAt = performance.now() + 9000; // пылинки ещё немного летают и после остановки
     if (this.raf) return;
     this.last = performance.now();
-    this.raf = requestAnimationFrame(this.frameStep);
+    this.raf = requestAnimationFrame(this.tick);
   }
 
-  private frameStep = (now: number) => {
+  private tick = (now: number) => {
     const real = now - this.last;
-    const dt = clamp(real / 1000, 0.001, 0.04);
+    const dt = clamp(real / 1000, 0.001, 0.05);
     this.last = now;
-    const p = this.pose;
-    const before = p.x;
+    this.clock += dt;
+    const p = this.pose, was = p.x;
     let done: (() => void) | undefined;
-
     if (this.flight) {
       const f = this.flight;
       f.t = Math.min(1, f.t + Math.min(real, 100) / f.dur);
-      const k = ease(f.t);
-      p.x = f.from.x + (f.to.x - f.from.x) * k;
-      p.y = f.from.y + (f.to.y - f.from.y) * k;
-      p.z = f.from.z + (f.to.z - f.from.z) * k;
+      const k = this.entering ? smooth(0.1, 1, f.t) : ease(f.t);
+      for (const a of ['x', 'y', 'z', 'c'] as const) p[a] = lerp(f.from[a], f.to[a], k);
+      if (this.entering) {
+        this.door = smooth(0, 0.42, f.t);
+        this.palace.doors(this.door);
+      }
       if (f.t === 1) { done = f.done; this.flight = null; }
     } else if (!this.touring) {
-      if (Math.abs(this.glide) > 12) {
-        this.target = this.bound(this.target + this.glide * dt);
-        this.glide *= Math.exp(-dt * 2.4);
+      if (Math.abs(this.glide) > 20) {
+        this.advance(this.glide * dt);
+        this.glide *= Math.exp(-dt * 2.3);
       } else this.glide = 0;
-      const tight = calm.matches ? 60 : this.dragging || this.glide ? 22 : 7;
-      p.x += (this.target - p.x) * (1 - Math.exp(-dt * tight));
-      const rest = Math.exp(-dt * 5);
-      p.y *= rest;
-      p.z *= rest;
+      p.x += (this.target - p.x) * (1 - Math.exp(-dt * (calm.matches ? 60 : this.dragging || this.glide ? 16 : 5)));
+      const back = 1 - Math.exp(-dt * 4);
+      p.y += (EYE - p.y) * back;
+      p.z += (this.view.z - p.z) * back;
+      p.c += (this.view.c - p.c) * back;
     }
+    this.vel += ((p.x - was) / dt - this.vel) * (1 - Math.exp(-dt * 6));
+    this.night += (this.wantNight - this.night) * (1 - Math.exp(-dt * 2.6));
+    if (Math.abs(this.wantNight - this.night) < 0.002) this.night = this.wantNight;
+    this.look.lerp(calm.matches || this.light ? zero : this.pointer, 1 - Math.exp(-dt * 3));
+    this.draw(dt);
+    this.tune(real);
 
-    const vel = (p.x - before) / dt;
-    const pull = clamp((vel - this.vel) / dt, -14000, 14000);
-    this.vel += (vel - this.vel) * (1 - Math.exp(-dt * 10));
-    let sway = 0;
-    if (!calm.matches) {
-      for (const s of this.swing) {
-        s.v += (-s.k * s.a - 1.5 * s.v + pull * 0.0032) * dt;
-        s.a = clamp(s.a + s.v * dt, -3.2, 3.2);
-        sway = Math.max(sway, Math.abs(s.a), Math.abs(s.v) * 0.2);
-      }
-    }
-    const l = this.light;
-    const soft = 1 - Math.exp(-dt * 9);
-    l.x += (l.tx - l.x) * soft;
-    l.y += (l.ty - l.y) * soft;
-
-    this.render();
-    const busy = this.flight || this.dragging || this.glide || Math.abs(this.target - p.x) > 0.3 && !this.touring
-      || Math.abs(this.vel) > 2 || sway > 0.02 || (!this.touring && Math.abs(p.z) + Math.abs(p.y) > 0.5)
-      || (this.night && Math.hypot(l.tx - l.x, l.ty - l.y) > 0.5) || done;
-    this.raf = busy ? requestAnimationFrame(this.frameStep) : 0;
+    const busy = this.flight || this.dragging || this.glide || this.touring || this.night !== this.wantNight || this.night > 0
+      || (this.opened && Math.abs(this.target - p.x) > 0.002) || now < this.restAt;
+    this.raf = busy && !(calm.matches && now > this.restAt - 7000) ? requestAnimationFrame(this.tick) : 0;
     done?.();
   };
 
-  private render() {
-    const { x, y, z } = this.pose;
-    const W = this.W;
-    const tilt = calm.matches ? 0 : clamp(this.vel * 0.0016, -4.5, 4.5);
-    this.cam.style.transform = `translate3d(0,${y.toFixed(2)}px,${z.toFixed(2)}px) rotateY(${tilt.toFixed(3)}deg)`;
-    this.track.style.transform = `translate3d(${(W / 2 - x).toFixed(2)}px,0,0)`;
-    this.planks.style.transform = `translate3d(${(-(((x % TILE) + TILE) % TILE)).toFixed(2)}px,0,0)`;
-    this.candle.style.transform = `translate3d(${this.light.x.toFixed(1)}px,${this.light.y.toFixed(1)}px,0)`;
+  private draw(dt: number) {
+    const { x, y, z, c } = this.pose;
+    const cam = this.camera;
+    const turn = this.turn(x);
+    cam.position.set(x + this.look.x * 0.12, y + this.look.y * 0.05, z);
+    cam.rotation.set(0, -(turn * Math.PI) / 2 - this.look.x * 0.045 - (1 - turn) * (calm.matches ? 0 : clamp(this.vel * 0.028, -0.16, 0.16)), 0);
+    cam.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+    // сдвиг кадра вместо наклона камеры: вертикали остаются прямыми, как на архитектурной съёмке
+    const e = cam.projectionMatrix.elements;
+    e[9] = e[5] * ((c - y) / Math.max(1, z - BACK)) * (1 - turn * 0.6);
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
 
-    const reach = W * 1.3 + 400;
-    let hall = 0;
-    this.rooms.forEach((r, i) => {
-      const near = r.to > x - reach && r.from < x + reach;
-      if (near !== r.hung) { r.hung = near; r.node.style.display = near ? '' : 'none'; }
-      if (r.from <= x - W * 0.1) hall = i;
-    });
-    if (x >= this.bound(this.total) - 2 && this.rooms.length > 1) hall = Math.max(hall, this.rooms.length - 2);
+    // свеча стоит между зрителем и стеной, там, куда показывает курсор
+    if (this.night > 0) {
+      this.ray.setFromCamera(this.pointer, cam);
+      const d = this.ray.ray.direction;
+      const far = d.z < -0.25 ? (BACK + 0.75 - z) / d.z : 3;
+      const spot = this.ray.ray.at(Math.min(far, 6), tmp);
+      spot.y = clamp(spot.y, 0.3, 4.4);
+      this.palace.shared.uCandle.value.lerp(spot, dt ? 1 - Math.exp(-dt * 7) : 1);
+    }
 
     for (const p of this.pictures) {
       const off = Math.abs(p.x - x);
-      if (off < reach && !p.img.src) {
-        p.img.onload = () => p.node.classList.add('ready');
-        p.img.src = media(p.h * devicePixelRatio > 620 ? p.photo.l : p.photo.s);
-      }
-      if (off > reach) continue;
-      const lit = this.open && off < W * (p.lit ? 0.62 : 0.5);
-      if (lit !== p.lit) {
-        p.lit = lit;
-        // при входе лампы щёлкают по очереди слева направо
-        p.node.style.setProperty('--wait', `${lit && this.flight ? Math.round(clamp((p.x - x + W / 2) / W, 0, 1) * 700) : 0}ms`);
-        p.node.classList.toggle('lit', lit);
-        if (lit) p.node.classList.add('seen'); // проявленный снимок обратно не бледнеет
-      }
-      const a = this.swing[p.index % 2].a * p.heft;
-      p.node.style.rotate = Math.abs(a) > 0.01 ? `${a.toFixed(3)}deg` : '';
+      if (off < NEAR && this.night < 2) void this.load(p);
+      else if (off > NEAR + 8 && p.state === 'ready') this.unload(p);
+      const u = p.mesh.material.uniforms;
+      if (p.state === 'ready') u.uReady.value = Math.min(1, u.uReady.value + dt * 1.6 + (dt ? 0 : 1));
+      // картина светлеет, когда к ней подходят
+      const want = off < this.view.w * 0.5 + 0.7 ? 1 : 0.35;
+      u.uLit.value += (want - u.uLit.value) * (dt ? 1 - Math.exp(-dt * 2.6) : 1);
     }
 
-    const at = Math.min(hall, this.halls.length - 1);
-    if (at !== this.active) {
-      this.active = at;
-      this.gloss.style.setProperty('--tint', this.halls[at].wall);
-      this.onHall(at);
-    }
-    const half = W / 2;
-    this.onProgress(this.total > W ? clamp((x - half) / (this.total - W), 0, 1) : 1);
+    // карта теней одна на оба прохода и рисуется, только когда что-то сдвинулось
+    if (this.palace.update(x, this.clock, this.night, 14, turn)) this.renderer.shadowMap.needsUpdate = true;
+    this.reflect();
+    this.renderer.render(this.palace.scene, cam);
+
+    let hall = 0;
+    this.halls.forEach((_, i) => { if (x > this.plan.rooms[i].x0 - WALL / 2) hall = i; });
+    if (hall !== this.active) { this.active = hall; this.onHall(hall); }
+    this.onProgress(clamp((x - this.first) / (this.plan.end - this.first), 0, 1));
   }
 
+  /** Второй взгляд на ту же сцену из-под пола: он и становится отражением в лаке. */
+  private reflect() {
+    const { mirror, floor, scene } = this.palace;
+    mirror.uMirror.value = this.pool.texture;
+    mirror.uShine.value = this.mirrored ? 1 : 0;
+    if (!this.mirrored) return;
+    const cam = this.camera, low = this.under;
+    low.position.set(cam.position.x, -cam.position.y, cam.position.z);
+    low.up.set(0, -1, 0);
+    cam.getWorldDirection(tmp);
+    low.lookAt(tmp.multiplyScalar(5).add(low.position));
+    low.updateMatrixWorld();
+    low.projectionMatrix.copy(cam.projectionMatrix);
+    low.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
+    mirror.uMirrorMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(low.projectionMatrix).multiply(low.matrixWorldInverse);
+    floor.visible = false;
+    this.renderer.setRenderTarget(this.pool);
+    this.renderer.render(scene, low);
+    this.renderer.setRenderTarget(null);
+    floor.visible = true;
+  }
+
+  /** Слабое устройство: сначала снижаем чёткость, потом убираем отражения. */
+  private tune(ms: number) {
+    if (document.hidden || ms > 250) return;
+    this.slow = clamp(this.slow + (ms > 27 ? 1 : -1.5), 0, 90);
+    if (this.slow < 90) return;
+    this.slow = 0;
+    if (this.ratio > 1) {
+      this.ratio = Math.max(1, this.ratio - 0.4);
+      this.renderer.setPixelRatio(this.ratio);
+      this.renderer.setSize(this.W, this.H, false);
+    } else this.mirrored = false;
+  }
 }
+
+const zero = new THREE.Vector2();
+const tmp = new THREE.Vector3();
