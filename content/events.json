@@ -41,5 +41,10 @@
     "title": "Halloween",
     "hidden": false,
     "exclude": []
+  },
+  "2026-11-20-mans-day": {
+    "title": "Man’s Day",
+    "hidden": false,
+    "exclude": []
   }
 }
