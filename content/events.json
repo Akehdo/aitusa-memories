@@ -36,5 +36,10 @@
       "2026-11-14-students-day-img-1998",
       "2026-11-14-students-day-img-2050"
     ]
+  },
+  "2026-10-31-halloween": {
+    "title": "Halloween",
+    "hidden": false,
+    "exclude": []
   }
 }
