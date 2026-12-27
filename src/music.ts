@@ -60,6 +60,18 @@ function draw(): Song {
 
 function skip() { player?.loadVideoById(draw().id); }
 
+/** Пока ролик или реклама загружаются, YouTube может пропустить паузу, поэтому повторяем её несколько секунд. */
+let quiet = 0;
+function pause(times = 12) {
+  clearTimeout(quiet);
+  player?.pauseVideo();
+  if (times) quiet = window.setTimeout(pause, 400, times - 1);
+}
+function resumePlay() {
+  clearTimeout(quiet);
+  player?.playVideo();
+}
+
 /** Сам YouTube загружается, только когда музыку включили. */
 function make(): Promise<void> {
   return (making ??= new Promise<void>((resolve, reject) => {
@@ -75,8 +87,8 @@ function make(): Promise<void> {
           onReady: () => {
             player = p;
             p.setVolume(45);
-            if (open && !document.hidden) p.playVideo();
-            else p.pauseVideo();
+            if (open && !document.hidden) resumePlay();
+            else pause();
             resolve();
           },
           onStateChange: (e: { data: number }) => {
@@ -108,7 +120,7 @@ function show() {
 function start() {
   open = true;
   show();
-  if (player) { player.playVideo(); return; }
+  if (player) { resumePlay(); return; }
   if (!making) { title.textContent = 'Музыка'; artist.textContent = 'Загружается'; }
   make().catch(() => {
     making = null;
@@ -120,7 +132,7 @@ function start() {
 function close() {
   open = false;
   localStorage.setItem(KEY, 'off');
-  player?.pauseVideo();
+  pause();
   show();
 }
 
@@ -156,7 +168,7 @@ if (list.length) {
     if (document.hidden) {
       // реклама и загрузка числятся не как «играет», но звук у них тоже есть
       resume = open && player?.getPlayerState() !== PAUSED;
-      player?.pauseVideo();
-    } else if (resume && open) player?.playVideo();
+      pause();
+    } else if (resume && open) resumePlay();
   });
 }
