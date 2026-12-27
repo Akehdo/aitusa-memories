@@ -105,26 +105,26 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 .btn-icon { width: 44px; flex: none; }
 .btn-icon svg { width: 26px; height: 26px; }
 
-/* ---------- музыка: плеер в золочёной раме с латунной табличкой ---------- */
+/* ---------- музыка: плеер в золочёной раме с латунной табличкой; экран 200 × 200, меньше не разрешает YouTube ---------- */
 #player {
-  position: fixed; z-index: 7; right: var(--side); bottom: 112px; width: 340px; padding: 10px;
+  position: fixed; z-index: 7; left: var(--side); bottom: 104px; width: 212px; padding: 6px;
   background: linear-gradient(135deg, #f0d9a2, #a67a38 24%, #e6c883 46%, #8b652d 72%, #d9b978);
   box-shadow: 0 0 0 1px #5d421b, 0 24px 60px rgb(0 0 0 / .55);
   animation: rise .9s var(--slow) both;
 }
-.player-screen { height: 202px; background: #0c0c09; outline: 1px solid #5d421b; box-shadow: 0 0 0 3px #c9a45c; }
+.player-screen { height: 200px; background: #0c0c09; outline: 1px solid #5d421b; box-shadow: 0 0 0 2px #c9a45c; }
 .player-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
-.plate { display: flex; align-items: center; margin-top: 8px; color: #2a1f0c; }
+.plate { display: flex; align-items: center; margin-top: 5px; color: #2a1f0c; }
 .plate p { flex: 1; min-width: 0; padding-left: 4px; line-height: 1.15; }
 .plate strong, .plate p span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plate strong { font-size: 20px; }
-.plate p span { font-size: 15px; }
-.plate button { height: 44px; display: grid; place-items: center; }
-.plate svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.plate strong { font-size: 17px; }
+.plate p span { font-size: 14px; }
+.plate button { width: 36px; height: 40px; display: grid; place-items: center; }
+.plate svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .plate :focus-visible { outline-color: #2a1f0c; outline-offset: -5px; }
 /* открытое фото отодвигается, чтобы плеер его не закрывал, а до последних фото альбома можно долистать */
-.playing .stage { padding-right: calc(340px + var(--side)); }
-.playing #album::after, .playing #halls::after { content: ''; display: block; height: 330px; }
+.playing .stage { padding-left: calc(212px + var(--side)); }
+.playing #album::after, .playing #halls::after { content: ''; display: block; height: 300px; }
 
 /* ---------- вход ---------- */
 #intro { position: fixed; z-index: 4; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 46%, rgb(12 12 9 / .58), rgb(12 12 9 / .9)); transition: opacity .9s; }
@@ -218,9 +218,9 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   #top { gap: 10px; }
   #top nav { gap: clamp(10px, 4vw, 18px); }
   #top .music { width: 36px; margin-right: -8px; }
-  #player { width: 256px; right: 12px; bottom: calc(96px + env(safe-area-inset-bottom)); }
-  .playing #now { bottom: 384px; }
-  .playing .stage { padding: 0 0 296px; }
+  #player { left: 12px; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .playing #now { bottom: 362px; }
+  .playing .stage { padding: 0 0 274px; }
   #hud { gap: 14px; }
   .actions { gap: 2px; }
   .actions span, .box-top .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -255,13 +255,13 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   #home::after { height: 110px; }
   .film img { height: 34px; }
   /* экран низкий: табличка встаёт сбоку */
-  #player { display: flex; width: 372px; right: var(--side); bottom: 70px; }
-  .player-screen { flex: none; width: 236px; }
+  #player { display: flex; width: 312px; left: var(--side); bottom: 70px; }
+  .player-screen { flex: none; width: 200px; }
   .plate { flex: 1; min-width: 0; flex-wrap: wrap; align-content: space-between; margin: 0 0 0 10px; }
   .plate p { flex: 1 0 100%; padding-top: 8px; }
   .plate strong, .plate p span { white-space: normal; }
   .playing #now { bottom: 66px; }
-  .playing .stage { padding: 0 calc(372px + var(--side)) 0 0; }
+  .playing .stage { padding: 0 0 0 calc(312px + var(--side)); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
