@@ -1,25 +1,49 @@
+import songs from '../content/music.json';
 import { el } from './data';
 import { icon } from './pages';
 
 /**
- * Фоновая музыка: песни из public/music в случайном порядке.
- * Браузер не даёт звуку включиться самому, поэтому музыка вступает с первым касанием.
+ * Музыка: песни из content/music.json в случайном порядке, играет плеер YouTube в раме.
+ * По правилам YouTube плеер должен быть виден целиком и не меньше 200 × 200,
+ * поэтому свёрнутый он стоит на паузе, и поверх него ничего не рисуем.
  */
-const list: string[] = JSON.parse(document.querySelector('#music')?.textContent || '[]');
-const KEY = 'music';
-const LOUD = 0.35;
+interface Player {
+  loadVideoById(id: string): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  setVolume(v: number): void;
+  getPlayerState(): number;
+}
+interface YouTube { Player: new (at: HTMLElement, options: object) => Player }
+declare global { interface Window { YT?: YouTube; onYouTubeIframeAPIReady?: () => void } }
 
-const audio = new Audio();
-audio.preload = 'none';
-let wanted = list.length > 0 && localStorage.getItem(KEY) !== 'off';
-let on = false; // звучит или вот-вот зазвучит
-let bag: string[] = [];
-let last = '';
+const KEY = 'music';
+const PLAYING = 1, ENDED = 0;
+const list = songs.map((s) => ({ ...s, id: /(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(s.url)?.[1] ?? '' })).filter((s) => s.id);
+type Song = (typeof list)[number];
+
+let player: Player | null = null;
+let making: Promise<void> | null = null;
+let open = false;
+let bag: Song[] = [];
+let last: Song | null = null;
 let fails = 0;
-let fade = 0;
+const buttons: HTMLElement[] = [];
+
+const title = el('strong');
+const artist = el('span');
+const screen = el('div', { className: 'player-screen' });
+const small = (name: Parameters<typeof icon>[0], text: string, fn: () => void) => {
+  const b = el('button', { type: 'button', className: 'btn-icon', ariaLabel: text, title: text }, icon(name));
+  b.addEventListener('click', fn);
+  return b;
+};
+const panel = el('section', { id: 'player', hidden: true, ariaLabel: 'Музыка' },
+  screen,
+  el('div', { className: 'plate' }, el('p', {}, title, artist), small('next', 'Следующая песня', () => skip()), small('down', 'Свернуть и остановить', () => close())));
 
 /** Пока не прозвучат все песни, ни одна не повторяется. */
-function next(): string {
+function draw(): Song {
   if (!bag.length) {
     bag = [...list];
     for (let i = bag.length - 1; i > 0; i--) {
@@ -28,44 +52,76 @@ function next(): string {
     }
     if (bag.length > 1 && bag.at(-1) === last) bag.unshift(bag.pop()!);
   }
-  return (last = bag.pop()!);
+  last = bag.pop()!;
+  title.textContent = last.title;
+  artist.textContent = last.artist;
+  return last;
 }
 
-function swell() {
-  clearInterval(fade);
-  audio.volume = 0;
-  fade = window.setInterval(() => {
-    audio.volume = Math.min(LOUD, audio.volume + LOUD / 30);
-    if (audio.volume >= LOUD) clearInterval(fade);
-  }, 50);
+function skip() { player?.loadVideoById(draw().id); }
+
+/** Сам YouTube загружается, только когда музыку включили. */
+function make(): Promise<void> {
+  return (making ??= new Promise<void>((resolve, reject) => {
+    const build = () => {
+      const at = el('div');
+      screen.replaceChildren(at);
+      const p = new window.YT!.Player(at, {
+        host: 'https://www.youtube-nocookie.com',
+        width: '100%', height: '100%',
+        videoId: draw().id,
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: location.origin },
+        events: {
+          onReady: () => {
+            player = p;
+            p.setVolume(45);
+            if (open) p.playVideo();
+            else p.pauseVideo();
+            resolve();
+          },
+          onStateChange: (e: { data: number }) => {
+            if (e.data === PLAYING) fails = 0;
+            if (e.data === ENDED) skip();
+          },
+          // ролик удалили или запретили вставлять: берём следующий
+          onError: () => { if (++fails < list.length) skip(); },
+        },
+      });
+    };
+    if (window.YT?.Player) { build(); return; }
+    window.onYouTubeIframeAPIReady = build;
+    const s = el('script', { src: 'https://www.youtube.com/iframe_api' });
+    s.onerror = () => { s.remove(); reject(new Error('YouTube недоступен')); };
+    document.head.append(s);
+  }));
 }
 
-async function play(fresh = false) {
-  if (fresh || !audio.src) audio.src = `./music/${encodeURIComponent(next())}`;
-  on = true;
-  swell();
-  try {
-    await audio.play();
-    fails = 0;
-  } catch (e) {
-    // касание не засчитано: ждём следующего; битый файл обработает error
-    if ((e as Error).name === 'NotAllowedError') on = false;
-  }
-  show();
-}
-
-function stop() {
-  on = false;
-  audio.pause();
-  show();
-}
-
-const buttons: HTMLElement[] = [];
 function show() {
+  panel.hidden = !open;
+  document.body.classList.toggle('playing', open);
   for (const b of buttons) {
-    b.replaceChildren(icon(on ? 'music' : 'mute'));
-    b.ariaLabel = b.title = on ? 'Выключить музыку' : 'Включить музыку';
+    b.replaceChildren(icon(open ? 'music' : 'mute'));
+    b.ariaLabel = b.title = open ? 'Выключить музыку' : 'Включить музыку';
   }
+}
+
+function start() {
+  open = true;
+  show();
+  if (player) { player.playVideo(); return; }
+  if (!making) { title.textContent = 'Музыка'; artist.textContent = 'Загружается'; }
+  make().catch(() => {
+    making = null;
+    title.textContent = 'Музыка недоступна';
+    artist.textContent = 'YouTube не отвечает';
+  });
+}
+
+function close() {
+  open = false;
+  localStorage.setItem(KEY, 'off');
+  player?.pauseVideo();
+  show();
 }
 
 /** Кнопка музыки. Без песен её нет. */
@@ -73,10 +129,9 @@ export function musicButton(): HTMLElement[] {
   if (!list.length) return [];
   const b = el('button', { type: 'button', className: 'btn btn-icon music' });
   b.addEventListener('click', () => {
-    wanted = !on;
-    localStorage.setItem(KEY, wanted ? 'on' : 'off');
-    if (wanted) void play();
-    else stop();
+    if (open) { close(); return; }
+    localStorage.setItem(KEY, 'on');
+    start();
   });
   buttons.push(b);
   show();
@@ -84,19 +139,24 @@ export function musicButton(): HTMLElement[] {
 }
 
 if (list.length) {
-  audio.addEventListener('ended', () => void play(true));
-  audio.addEventListener('error', () => {
-    if (++fails < list.length) void play(true);
-    else stop();
-  });
-  const start = (e: Event) => {
-    // кнопка включает музыку сама
-    if (wanted && !on && !(e.target as Element).closest?.('.music')) void play();
-  };
-  for (const type of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, start, { capture: true, passive: true });
+  document.body.append(panel);
+  // На компьютере музыка вступает с первым нажатием. На телефоне плеер занимает заметную часть экрана, там его открывают кнопкой.
+  if (matchMedia('(pointer: fine)').matches && localStorage.getItem(KEY) !== 'off') {
+    const types = ['pointerup', 'keydown'];
+    const first = (e: Event) => {
+      for (const t of types) removeEventListener(t, first, true);
+      // кнопка включает музыку сама
+      if (!open && !(e.target as Element).closest?.('.music')) start();
+    };
+    for (const t of types) addEventListener(t, first, true);
+  }
   // свернули вкладку: музыка молчит, вернулись: продолжается
+  let resume = false;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) audio.pause();
-    else if (on) void play();
+    if (!player) return;
+    if (document.hidden) {
+      resume = player.getPlayerState() === PLAYING;
+      if (resume) player.pauseVideo();
+    } else if (resume && open) player.playVideo();
   });
 }

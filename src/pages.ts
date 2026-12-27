@@ -20,6 +20,7 @@ const ICONS = {
   stop: 'M6 6h12v12H6z',
   music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   mute: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM3 3l18 18',
+  down: 'M4 8l8 8 8-8',
   moon: 'M20 14A8.5 8.5 0 0 1 10 4a8.5 8.5 0 1 0 10 10z',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',
 };
@@ -270,8 +271,9 @@ export class Pages {
       el('div', { className: 'box-top' }, this.counter, ...musicButton(), this.flip, this.save, button('close', 'Закрыть', () => this.leave(), true)),
       stage,
       el('div', { className: 'box-bar' }, button('prev', 'Предыдущее фото', () => this.move(-1)), this.film, next));
-    this.box.addEventListener('cancel', (e) => { e.preventDefault(); this.leave(); });
-    this.box.addEventListener('keydown', (e) => {
+    addEventListener('keydown', (e) => {
+      if (!this.box.open || this.closing) return;
+      if (e.key === 'Escape') this.leave();
       if (e.key === 'ArrowRight') this.move(1);
       if (e.key === 'ArrowLeft') this.move(-1);
     });
@@ -359,7 +361,9 @@ export class Pages {
     this.save.href = media(p.l);
     this.save.download = p.l;
     for (const j of [i + 1, i - 1 + n]) new Image().src = media(e.photos[j % n].l);
-    if (!this.box.open) this.box.showModal();
+    // не showModal: он накрыл бы и плеер с музыкой
+    if (!this.box.open) this.box.show();
+    this.hush(true);
     this.markFilm(e, i, fresh);
     this.card.getAnimations().forEach((a) => a.cancel());
     if (calm.matches) return;
@@ -400,6 +404,12 @@ export class Pages {
     return { transform: `translate(${x}px, ${y}px) scale(${a.width / b.width})` };
   }
 
+  /** Пока открыто фото, до страницы под ним не добраться ни клавишей, ни скринридером. */
+  private hush(on: boolean) {
+    for (const n of [this.header, this.index, this.album]) n.inert = on || !!n.dataset.leaving;
+    document.querySelector<HTMLElement>('#home')!.inert = on || !this.index.hidden || !this.album.hidden;
+  }
+
   private closeBox() {
     if (!this.box.open || this.closing) return;
     const t = this.thumb(this.current);
@@ -409,6 +419,7 @@ export class Pages {
       if (!this.closing) return; // за время анимации успели открыть другое фото
       this.closing = false;
       this.box.classList.remove('closing');
+      this.hush(false);
       this.box.close();
       t?.focus({ preventScroll: true });
     };

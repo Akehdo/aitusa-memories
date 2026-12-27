@@ -1,8 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { type HtmlTagDescriptor, type Plugin, defineConfig } from 'vite';
 
 const MANIFEST = 'public/media/manifest.json';
-const MUSIC = 'public/music';
 const FONTS = /(forum-(cyrillic|latin)-400|ysabeau-(cyrillic|latin)-wght)-normal-[^/]*\.woff2$/;
 
 /**
@@ -21,8 +20,6 @@ function headstart(): Plugin {
         const tags: HtmlTagDescriptor[] = [
           { tag: 'script', attrs: { type: 'application/json', id: 'manifest' }, children: text.replace(/</g, '\\u003c'), injectTo: 'body' },
         ];
-        const songs = existsSync(MUSIC) ? readdirSync(MUSIC).filter((f) => /\.(mp3|m4a|ogg|opus)$/i.test(f)) : [];
-        if (songs.length) tags.push({ tag: 'script', attrs: { type: 'application/json', id: 'music' }, children: JSON.stringify(songs).replace(/</g, '\\u003c'), injectTo: 'body' });
         if (!ctx.bundle) return tags;
         const files = Object.values(ctx.bundle);
         for (const f of files.filter((x) => FONTS.test(x.fileName))) {

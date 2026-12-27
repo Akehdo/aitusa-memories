@@ -67,7 +67,7 @@ async function boot() {
     for (const a of document.querySelectorAll<HTMLElement>('#top [data-page]')) {
       a.ariaCurrent = (a.dataset.page === 'home') !== covered ? 'page' : null;
     }
-    home.inert = covered;
+    home.inert = covered || box.open;
     clearTimeout(timer);
     if (covered) {
       intro.remove();
