@@ -18,7 +18,7 @@ interface YouTube { Player: new (at: HTMLElement, options: object) => Player }
 declare global { interface Window { YT?: YouTube; onYouTubeIframeAPIReady?: () => void } }
 
 const KEY = 'music';
-const PLAYING = 1, ENDED = 0;
+const ENDED = 0, PLAYING = 1, PAUSED = 2;
 const list = songs.map((s) => ({ ...s, id: /(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(s.url)?.[1] ?? '' })).filter((s) => s.id);
 type Song = (typeof list)[number];
 
@@ -75,7 +75,7 @@ function make(): Promise<void> {
           onReady: () => {
             player = p;
             p.setVolume(45);
-            if (open) p.playVideo();
+            if (open && !document.hidden) p.playVideo();
             else p.pauseVideo();
             resolve();
           },
@@ -153,10 +153,10 @@ if (list.length) {
   // свернули вкладку: музыка молчит, вернулись: продолжается
   let resume = false;
   document.addEventListener('visibilitychange', () => {
-    if (!player) return;
     if (document.hidden) {
-      resume = player.getPlayerState() === PLAYING;
-      if (resume) player.pauseVideo();
-    } else if (resume && open) player.playVideo();
+      // реклама и загрузка числятся не как «играет», но звук у них тоже есть
+      resume = open && player?.getPlayerState() !== PAUSED;
+      player?.pauseVideo();
+    } else if (resume && open) player?.playVideo();
   });
 }
