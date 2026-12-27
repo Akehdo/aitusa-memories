@@ -48,9 +48,6 @@
     "exclude": []
   },
   "common": {
-    "exclude": [
-      "common-photo-15-2026-12-27-07-36-50",
-      "common-photo-43-2026-12-27-07-36-51"
-    ]
+    "exclude": []
   }
 }
