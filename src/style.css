@@ -48,9 +48,9 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 }
 #top.away { translate: 0 -100%; }
 #top:focus-within { translate: 0; }
-#top a { pointer-events: auto; }
+#top a, #top button { pointer-events: auto; }
 .brand { font-size: 25px; line-height: 44px; white-space: nowrap; }
-#top nav { display: flex; gap: clamp(18px, 3vw, 40px); }
+#top nav { margin-left: auto; display: flex; gap: clamp(18px, 3vw, 40px); }
 #top nav a { position: relative; line-height: 44px; color: var(--dim); transition: color .3s; }
 #top nav a::after { content: ''; position: absolute; inset: auto 0 8px; height: 1px; background: var(--gold); scale: 0 1; transition: scale .6s var(--slow); }
 #top nav a:hover, #top nav a[aria-current] { color: var(--ivory); }
@@ -194,7 +194,10 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 
 @media (max-width: 760px) {
   body { font-size: 17px; }
-  .brand { font-size: 21px; }
+  .brand { font-size: clamp(15px, 5vw, 21px); }
+  #top { gap: 10px; }
+  #top nav { gap: clamp(10px, 4vw, 18px); }
+  #top .music { width: 36px; margin-right: -8px; }
   #hud { gap: 14px; }
   .actions { gap: 2px; }
   .actions span, .box-top .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

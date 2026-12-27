@@ -1,5 +1,6 @@
 import { COMMON, type Hall, type Photo, about, calm, count, el, kin, longDate, media, whenShort } from './data';
 import type { Frame, Gallery } from './gallery';
+import { musicButton } from './music';
 
 const go = (hash: string) => { location.hash = hash; };
 const SLOW = 'cubic-bezier(.65,0,.15,1)';
@@ -17,6 +18,8 @@ const ICONS = {
   flip: 'M4 9h13l-4-4M20 15H7l4 4',
   play: 'M7 4l13 8-13 8z',
   stop: 'M6 6h12v12H6z',
+  music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  mute: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM3 3l18 18',
   moon: 'M20 14A8.5 8.5 0 0 1 10 4a8.5 8.5 0 1 0 10 10z',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',
 };
@@ -264,7 +267,7 @@ export class Pages {
     const next = button('next', 'Следующее фото', () => this.move(1));
     next.autofocus = true;
     this.box.append(
-      el('div', { className: 'box-top' }, this.counter, this.flip, this.save, button('close', 'Закрыть', () => this.leave(), true)),
+      el('div', { className: 'box-top' }, this.counter, ...musicButton(), this.flip, this.save, button('close', 'Закрыть', () => this.leave(), true)),
       stage,
       el('div', { className: 'box-bar' }, button('prev', 'Предыдущее фото', () => this.move(-1)), this.film, next));
     this.box.addEventListener('cancel', (e) => { e.preventDefault(); this.leave(); });

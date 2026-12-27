@@ -1,6 +1,7 @@
 import './style.css';
 import { type Hall, type Manifest, calm, el, loadManifest, makeHalls } from './data';
 import type { Gallery } from './gallery';
+import { musicButton } from './music';
 import { Pages, icon } from './pages';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -20,6 +21,7 @@ async function boot() {
     return;
   }
 
+  $('#top nav').after(...musicButton());
   const halls = makeHalls(m);
   const unique = new Set(halls.flatMap((h) => h.photos.map((p) => p.s))).size;
   let gallery: Gallery | null = null;
