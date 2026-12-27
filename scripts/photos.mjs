@@ -61,7 +61,8 @@ async function fromFolders() {
   const events = [];
   for (const { name } of dirs) {
     if (COMMON.includes(name.normalize('NFC').toLowerCase())) {
-      commonFiles.push(...(await imagesIn(path.join(root, name), 'common')));
+      const skip = edits.common?.exclude ?? [];
+      commonFiles.push(...(await imagesIn(path.join(root, name), 'common')).filter((f) => !skip.includes(f.name)));
       continue;
     }
     const m = name.match(/^(.+?)_(\d{2})_(\d{2})_(\d{4})$/);

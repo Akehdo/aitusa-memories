@@ -105,7 +105,7 @@ export async function buildMedia(events, commonFiles = [], picks = []) {
 
   const byName = new Map(result.flatMap((e) => e.photos).map((p) => [p.s.replace(/-s\.webp$/, ''), p]));
   for (const n of picks) if (!byName.has(n)) console.warn(`  для общего зала нет снимка ${n}`);
-  const common = [...(await convert(commonFiles)), ...picks.map((n) => byName.get(n)).filter(Boolean)];
+  const common = [...picks.map((n) => byName.get(n)).filter(Boolean), ...(await convert(commonFiles))];
   if (common.length) console.log(`  Общий зал: ${common.length} фото`);
 
   // убираем то, чего больше нет в манифесте (скрытые и удалённые фото)
