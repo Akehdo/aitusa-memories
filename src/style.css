@@ -114,17 +114,22 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
 }
 .player-screen { height: 200px; background: #0c0c09; outline: 1px solid #5d421b; box-shadow: 0 0 0 2px #c9a45c; }
 .player-screen iframe { display: block; width: 100%; height: 100%; border: 0; }
-.plate { display: flex; align-items: center; margin-top: 5px; color: #2a1f0c; }
+.plate { display: flex; flex-wrap: wrap; align-items: center; margin-top: 5px; color: #2a1f0c; }
 .plate p { flex: 1; min-width: 0; padding-left: 4px; line-height: 1.15; }
 .plate strong, .plate p span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plate strong { font-size: 17px; }
 .plate p span { font-size: 14px; }
 .plate button { width: 36px; height: 40px; display: grid; place-items: center; }
 .plate svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.loud { flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 4px; }
+.loud svg { flex: none; }
+.loud input { flex: 1; width: 0; min-width: 0; height: 28px; margin: 0; appearance: none; background: linear-gradient(90deg, #2a1f0c var(--v), rgb(42 31 12 / .32) 0) center / 100% 2px no-repeat; cursor: pointer; }
+.loud input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #2a1f0c; box-shadow: 0 0 0 2px #e6c883; }
+.loud input::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #2a1f0c; box-shadow: 0 0 0 2px #e6c883; }
 .plate :focus-visible { outline-color: #2a1f0c; outline-offset: -5px; }
 /* открытое фото отодвигается, чтобы плеер его не закрывал, а до последних фото альбома можно долистать */
 .playing .stage { padding-left: calc(212px + var(--side)); }
-.playing #album::after, .playing #halls::after { content: ''; display: block; height: 300px; }
+.playing #album::after, .playing #halls::after { content: ''; display: block; height: 328px; }
 
 /* ---------- вход ---------- */
 #intro { position: fixed; z-index: 4; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 46%, rgb(12 12 9 / .58), rgb(12 12 9 / .9)); transition: opacity .9s; }
@@ -219,8 +224,8 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   #top nav { gap: clamp(10px, 4vw, 18px); }
   #top .music { width: 36px; margin-right: -8px; }
   #player { left: 12px; bottom: calc(92px + env(safe-area-inset-bottom)); }
-  .playing #now { bottom: 362px; }
-  .playing .stage { padding: 0 0 274px; }
+  .playing #now { bottom: 390px; }
+  .playing .stage { padding: 0 0 302px; }
   #hud { gap: 14px; }
   .actions { gap: 2px; }
   .actions span, .box-top .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -246,6 +251,7 @@ h2, h3, strong, .brand { font-family: var(--display); font-weight: 400; }
   .row { gap: 12px; }
 }
 @media (pointer: coarse) {
+  .loud { display: none; } /* громкость там меняют кнопками на корпусе */
   .cell { transition-duration: .5s, .6s; transition-delay: 0s; }
 }
 @media (max-height: 460px) {

@@ -17,7 +17,7 @@ interface Player {
 interface YouTube { Player: new (at: HTMLElement, options: object) => Player }
 declare global { interface Window { YT?: YouTube; onYouTubeIframeAPIReady?: () => void } }
 
-const KEY = 'music';
+const KEY = 'music', LOUD = 'music-volume';
 const ENDED = 0, PLAYING = 1, PAUSED = 2;
 // на телефоне плеер занял бы заметную часть экрана, поэтому музыки там нет
 const phone = matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 600;
@@ -40,9 +40,24 @@ const small = (name: Parameters<typeof icon>[0], text: string, fn: () => void) =
   b.addEventListener('click', fn);
   return b;
 };
+/** Своя громкость: в маленьком плеере YouTube его ползунок прячется раньше, чем до него доведёшь мышь. */
+const saved = Number(localStorage.getItem(LOUD) ?? 45);
+const loud = el('input', { type: 'range', min: '0', max: '100', ariaLabel: 'Громкость' });
+loud.value = String(saved >= 0 && saved <= 100 ? saved : 45);
+const setLoud = () => {
+  loud.style.setProperty('--v', `${loud.value}%`);
+  player?.setVolume(Number(loud.value));
+};
+loud.addEventListener('input', () => { setLoud(); localStorage.setItem(LOUD, loud.value); });
+// стрелки на ползунке меняют громкость, а не листают галерею; после мыши они снова листают
+loud.addEventListener('keydown', (e) => { if (/^(Arrow|Home|End|Page)/.test(e.key)) e.stopPropagation(); });
+loud.addEventListener('pointerup', () => loud.blur());
+setLoud();
+
 const panel = el('section', { id: 'player', hidden: true, ariaLabel: 'Музыка' },
   screen,
-  el('div', { className: 'plate' }, el('p', {}, title, artist), small('next', 'Следующая песня', () => skip()), small('down', 'Свернуть и остановить', () => close())));
+  el('div', { className: 'plate' }, el('p', {}, title, artist), small('next', 'Следующая песня', () => skip()), small('down', 'Свернуть и остановить', () => close()),
+    el('label', { className: 'loud', title: 'Громкость' }, icon('sound'), loud)));
 
 /** Пока не прозвучат все песни, ни одна не повторяется. */
 function draw(): Song {
@@ -88,7 +103,7 @@ function make(): Promise<void> {
         events: {
           onReady: () => {
             player = p;
-            p.setVolume(45);
+            setLoud();
             if (open && !document.hidden) resumePlay();
             else pause();
             resolve();
