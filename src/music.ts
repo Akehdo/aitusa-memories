@@ -19,7 +19,9 @@ declare global { interface Window { YT?: YouTube; onYouTubeIframeAPIReady?: () =
 
 const KEY = 'music';
 const ENDED = 0, PLAYING = 1, PAUSED = 2;
-const list = songs.map((s) => ({ ...s, id: /(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(s.url)?.[1] ?? '' })).filter((s) => s.id);
+// на телефоне плеер занял бы заметную часть экрана, поэтому музыки там нет
+const phone = matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 600;
+const list = (phone ? [] : songs).map((s) => ({ ...s, id: /(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(s.url)?.[1] ?? '' })).filter((s) => s.id);
 type Song = (typeof list)[number];
 
 let player: Player | null = null;
@@ -152,7 +154,7 @@ export function musicButton(): HTMLElement[] {
 
 if (list.length) {
   document.body.append(panel);
-  // На компьютере музыка вступает с первым нажатием. На телефоне плеер занимает заметную часть экрана, там его открывают кнопкой.
+  // На компьютере музыка вступает с первым нажатием. На планшете его включают кнопкой.
   if (matchMedia('(pointer: fine)').matches && localStorage.getItem(KEY) !== 'off') {
     const types = ['pointerup', 'keydown'];
     const first = (e: Event) => {
